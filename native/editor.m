@@ -1,28 +1,28 @@
 // The panel, its chrome and the text view. Nothing here exists until the first summon.
-#import "quicknote.h"
+#import "bridge.h"
 #import <QuartzCore/QuartzCore.h>
 
-NSPanel *qn_panel;
-NSTextView *qn_editor;
-uint64_t qn_restyles;
-NSRange qn_restyled;
-bool qn_timing;
-NSMutableArray<NSNumber *> *qn_style_ns, *qn_key_ns;
+NSPanel *nt_panel;
+NSTextView *nt_editor;
+uint64_t nt_restyles;
+NSRange nt_restyled;
+bool nt_timing;
+NSMutableArray<NSNumber *> *nt_style_ns, *nt_key_ns;
 static NSScrollView *g_scroll;
 static NSTextStorage *g_storage; // The text view does not own it.
-static QNLayout *g_layout;
+static NTLayout *g_layout;
 static NSTextField *g_title, *g_count;
 static NSRange g_changed = {NSNotFound, 0};
 static bool g_tracking; // the mouse is selecting
 static bool g_moving;   // a movement command runs
 static bool g_inside;   // the pointer is over the window
 
-bool qn_showing(void) { return qn_panel.visible; }
+bool nt_showing(void) { return nt_panel.visible; }
 
 // ---- Styling
 
-static uint64_t line_at(NSUInteger i) { return [[g_storage attribute:QNLine atIndex:i effectiveRange:NULL] unsignedLongLongValue]; }
-static bool leaves_open(uint64_t line) { return (line & 255) == QN_FENCE_OPEN || (line & 255) == QN_CODE_LINE; }
+static uint64_t line_at(NSUInteger i) { return [[g_storage attribute:NTLine atIndex:i effectiveRange:NULL] unsignedLongLongValue]; }
+static bool leaves_open(uint64_t line) { return (line & 255) == NT_FENCE_OPEN || (line & 255) == NT_CODE_LINE; }
 
 // Whether these characters have this style already. Setting it again is not free: TextKit then generates the glyphs of
 // the lines below many times over, which took 15 ms for each key. The font is not compared, because AppKit replaces it for Bangla.
@@ -30,7 +30,7 @@ static bool has_style(NSRange range, uint64_t line, uint64_t flags) {
     NSRange run = {range.location, 0};
     while (NSMaxRange(run) < NSMaxRange(range)) {
         NSDictionary *now = [g_storage attributesAtIndex:NSMaxRange(run) effectiveRange:&run];
-        if (!now[QNLine] || [now[QNLine] unsignedLongLongValue] != line || [now[QNFlags] unsignedLongLongValue] != flags || now[NSUnderlineStyleAttributeName]) return false;
+        if (!now[NTLine] || [now[NTLine] unsignedLongLongValue] != line || [now[NTFlags] unsignedLongLongValue] != flags || now[NSUnderlineStyleAttributeName]) return false;
     }
     return true;
 }
@@ -42,12 +42,12 @@ static uint64_t style_paragraph(NSString *text, NSRange range, bool in_code) {
     unichar *units = big ? malloc(range.length * sizeof *units) : stack;
     uint16_t *flags = big ? malloc(range.length * sizeof *flags) : stack_flags;
     [text getCharacters:units range:range];
-    uint64_t line = qn_paragraph(units, range.length, in_code, flags, range.length);
+    uint64_t line = nt_paragraph(units, range.length, in_code, flags, range.length);
     for (NSUInteger i = 0; i < range.length;) {
         NSUInteger j = i + 1;
         while (j < range.length && flags[j] == flags[i]) j++;
         NSRange run = NSMakeRange(range.location + i, j - i);
-        if (!has_style(run, line, flags[i])) [g_storage setAttributes:qn_attributes(line, flags[i]) range:run];
+        if (!has_style(run, line, flags[i])) [g_storage setAttributes:nt_attributes(line, flags[i]) range:run];
         i = j;
     }
     if (big) { free(units); free(flags); }
@@ -61,32 +61,32 @@ static void restyle(NSRange range) {
     if (range.location > text.length) range.location = text.length;
     if (NSMaxRange(range) > text.length) range.length = text.length - range.location;
     range = [text paragraphRangeForRange:range];
-    qn_restyles++;
+    nt_restyles++;
     NSUInteger at = range.location;
     bool in_code = at > 0 && leaves_open(line_at(at - 1));
     [g_storage beginEditing];
     while (at < text.length) {
         if (at >= NSMaxRange(range)) {
             uint64_t kind = line_at(at) & 255;
-            if (in_code == (kind == QN_CODE_LINE || kind == QN_FENCE_CLOSE)) break;
+            if (in_code == (kind == NT_CODE_LINE || kind == NT_FENCE_CLOSE)) break;
         }
         NSRange line = [text paragraphRangeForRange:NSMakeRange(at, 0)];
         in_code = leaves_open(style_paragraph(text, line, in_code));
         at = NSMaxRange(line);
     }
     [g_storage endEditing];
-    qn_restyled = NSMakeRange(range.location, at - range.location);
+    nt_restyled = NSMakeRange(range.location, at - range.location);
 }
 
 // What the next typed or composed character looks like: its neighbour, without the parts that belong to marks.
 static NSDictionary *typing(void) {
     NSString *text = g_storage.string;
-    NSUInteger at = qn_editor.selectedRange.location;
+    NSUInteger at = nt_editor.selectedRange.location;
     NSRange para = [text paragraphRangeForRange:NSMakeRange(MIN(at, text.length), 0)];
-    if (!para.length) return qn_attributes(para.location > 0 && leaves_open(line_at(para.location - 1)) ? QN_CODE_LINE : QN_BODY, 0);
+    if (!para.length) return nt_attributes(para.location > 0 && leaves_open(line_at(para.location - 1)) ? NT_CODE_LINE : NT_BODY, 0);
     NSUInteger from = at > para.location ? at - 1 : at;
-    uint64_t flags = [[g_storage attribute:QNFlags atIndex:from effectiveRange:NULL] unsignedLongLongValue];
-    return qn_attributes(line_at(from), flags & QN_MARK ? 0 : flags & (QN_BOLD | QN_ITALIC | QN_CODE | QN_DONE));
+    uint64_t flags = [[g_storage attribute:NTFlags atIndex:from effectiveRange:NULL] unsignedLongLongValue];
+    return nt_attributes(line_at(from), flags & NT_MARK ? 0 : flags & (NT_BOLD | NT_ITALIC | NT_CODE | NT_DONE));
 }
 
 // Makes the layout manager ask for the glyphs of these paragraphs again. This is much faster in a long note than
@@ -99,15 +99,15 @@ static void show_again(NSRange r) {
 // The paragraphs that show their marks: the cursor's, or its whole code block. A selection over several
 // paragraphs changes nothing, so that the text holds still while it is selected.
 static void update_active(bool edited) {
-    if (g_tracking || g_moving || qn_editor.hasMarkedText) return;
+    if (g_tracking || g_moving || nt_editor.hasMarkedText) return;
     NSString *text = g_storage.string;
-    NSRange selected = qn_editor.selectedRange, old = g_layout.active;
+    NSRange selected = nt_editor.selectedRange, old = g_layout.active;
     NSRange now = [text paragraphRangeForRange:selected];
     if (selected.length && [text paragraphRangeForRange:NSMakeRange(selected.location, 0)].length < now.length) return;
-    if (now.length && qn_code(line_at(now.location))) {
-        while (now.location > 0 && (line_at(now.location) & 255) != QN_FENCE_OPEN && qn_code(line_at(now.location - 1)))
+    if (now.length && nt_code(line_at(now.location))) {
+        while (now.location > 0 && (line_at(now.location) & 255) != NT_FENCE_OPEN && nt_code(line_at(now.location - 1)))
             now = NSUnionRange(now, [text paragraphRangeForRange:NSMakeRange(now.location - 1, 0)]);
-        while (NSMaxRange(now) < text.length && (line_at(NSMaxRange(now) - 1) & 255) != QN_FENCE_CLOSE && qn_code(line_at(NSMaxRange(now))))
+        while (NSMaxRange(now) < text.length && (line_at(NSMaxRange(now) - 1) & 255) != NT_FENCE_CLOSE && nt_code(line_at(NSMaxRange(now))))
             now = NSUnionRange(now, [text paragraphRangeForRange:NSMakeRange(NSMaxRange(now), 0)]);
     }
     if (NSEqualRanges(now, old)) return;
@@ -119,26 +119,26 @@ static void update_active(bool edited) {
     show_again(old);
     show_again(now);
     // Lines may wrap differently now. Keep the scroll position, unless the cursor would be out of view.
-    [g_layout ensureLayoutForBoundingRect:qn_editor.visibleRect inTextContainer:qn_editor.textContainer];
+    [g_layout ensureLayoutForBoundingRect:nt_editor.visibleRect inTextContainer:nt_editor.textContainer];
     if (!NSEqualPoints(clip.bounds.origin, origin)) {
         [clip scrollToPoint:origin];
         [g_scroll reflectScrolledClipView:clip];
     }
-    qn_editor.needsDisplay = YES;
+    nt_editor.needsDisplay = YES;
 }
 
 static void update_title(NSString *text, const unichar *units) {
-    uint64_t found = qn_title(units, text.length);
+    uint64_t found = nt_title(units, text.length);
     NSRange r = NSMakeRange(found >> 32, found & 0xffffffff);
     NSMutableString *name = [NSMutableString new];
     for (NSUInteger i = r.location; i < NSMaxRange(r) && name.length < 120; i++) {
-        uint64_t flags = [[g_storage attribute:QNFlags atIndex:i effectiveRange:NULL] unsignedLongLongValue];
-        if (!(flags & (QN_MARK | QN_LEAD | QN_GAP | QN_BULLET | QN_BOX))) [name appendFormat:@"%C", units[i]];
+        uint64_t flags = [[g_storage attribute:NTFlags atIndex:i effectiveRange:NULL] unsignedLongLongValue];
+        if (!(flags & (NT_MARK | NT_LEAD | NT_GAP | NT_BULLET | NT_BOX))) [name appendFormat:@"%C", units[i]];
     }
     if (!name.length) [name setString:@"New note"];
     if ([name isEqual:g_title.stringValue]) return;
     g_title.stringValue = name;
-    qn_panel.title = name;
+    nt_panel.title = name;
 }
 
 static void update_labels(void) {
@@ -147,7 +147,7 @@ static void update_labels(void) {
     [text getCharacters:units range:NSMakeRange(0, text.length)];
     update_title(text, units);
     if (g_inside) {
-        uint64_t n = qn_words(units, text.length);
+        uint64_t n = nt_words(units, text.length);
         g_count.stringValue = n == 1 ? @"1 word" : [NSString stringWithFormat:@"%@ words", [NSNumberFormatter localizedStringFromNumber:@(n) numberStyle:NSNumberFormatterDecimalStyle]];
     }
     free(units);
@@ -155,8 +155,8 @@ static void update_labels(void) {
 
 // Waits while an input method composes: changing attributes then would end the composition.
 static void restyle_changed(void) {
-    if (g_changed.location == NSNotFound || qn_editor.hasMarkedText) return;
-    uint64_t start = qn_timing ? qn_now() : 0;
+    if (g_changed.location == NSNotFound || nt_editor.hasMarkedText) return;
+    uint64_t start = nt_timing ? nt_now() : 0;
     NSRange range = g_changed;
     g_changed.location = NSNotFound;
     // One more, because a typed Return also makes a new paragraph out of what follows it.
@@ -164,21 +164,21 @@ static void restyle_changed(void) {
     restyle(range);
     update_active(true);
     update_labels();
-    if (qn_timing) [qn_style_ns addObject:@(qn_now() - start)];
+    if (nt_timing) [nt_style_ns addObject:@(nt_now() - start)];
 }
 
 // ---- Fades
 
 static void fade(NSView *view, CGFloat alpha) {
     if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) { view.alphaValue = alpha; return; }
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *c) { c.duration = qn_fade; view.animator.alphaValue = alpha; }];
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *c) { c.duration = nt_fade; view.animator.alphaValue = alpha; }];
 }
 
 // A disabled icon in the title bar, dim until the pointer is on it: two images, of which the bright one fades in.
-@interface QNIcon : NSButton
+@interface NTIcon : NSButton
 @property NSImageView *bright;
 @end
-@implementation QNIcon
+@implementation NTIcon
 - (instancetype)initWithSymbol:(NSString *)symbol label:(NSString *)label {
     self = [super initWithFrame:NSMakeRect(0, 0, 28, 28)];
     NSImage *image = [[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label]
@@ -187,13 +187,13 @@ static void fade(NSView *view, CGFloat alpha) {
     self.imagePosition = NSImageOnly;
     self.image = image;
     ((NSButtonCell *)self.cell).imageDimsWhenDisabled = NO;
-    self.contentTintColor = qn_color(QNDim);
+    self.contentTintColor = nt_color(NTDim);
     self.enabled = NO;
-    self.toolTip = [label stringByAppendingString:@" (not in this test)"];
+    self.toolTip = [label stringByAppendingString:@" (not available yet)"];
     self.accessibilityLabel = label;
     self.bright = [[NSImageView alloc] initWithFrame:self.bounds];
     self.bright.image = image;
-    self.bright.contentTintColor = qn_color(QNText);
+    self.bright.contentTintColor = nt_color(NTText);
     self.bright.alphaValue = 0;
     self.bright.accessibilityElement = NO;
     [self addSubview:self.bright];
@@ -206,12 +206,12 @@ static void fade(NSView *view, CGFloat alpha) {
 @end
 
 // The one flat surface. Knows whether the pointer is over the window.
-@interface QNSurface : NSView
+@interface NTSurface : NSView
 @end
-@implementation QNSurface
+@implementation NTSurface
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return YES; }
-- (void)drawRect:(NSRect)r { [qn_color(QNBack) set]; NSRectFill(r); }
+- (void)drawRect:(NSRect)r { [nt_color(NTBack) set]; NSRectFill(r); }
 - (void)setInside:(bool)yes {
     if (yes == g_inside) return;
     g_inside = yes;
@@ -223,16 +223,16 @@ static void fade(NSView *view, CGFloat alpha) {
 - (void)resizeSubviewsWithOldSize:(NSSize)old { [self place]; }
 - (void)place {
     CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds);
-    g_scroll.frame = NSMakeRect(0, qn_space.header, w, h - qn_space.header - qn_space.footer);
-    g_title.frame = NSMakeRect(92, round((qn_space.header - 16) / 2), w - 184, 16);
-    g_count.frame = NSMakeRect(60, h - qn_space.footer + round((qn_space.footer - 16) / 2), w - 120, 16);
+    g_scroll.frame = NSMakeRect(0, nt_space.header, w, h - nt_space.header - nt_space.footer);
+    g_title.frame = NSMakeRect(92, round((nt_space.header - 16) / 2), w - 184, 16);
+    g_count.frame = NSMakeRect(60, h - nt_space.footer + round((nt_space.footer - 16) / 2), w - 120, 16);
 }
 @end
 
 static NSTextField *label(CGFloat size, NSFontWeight weight) {
     NSTextField *l = [NSTextField labelWithString:@""];
-    l.font = qn_ui_font(size, weight);
-    l.textColor = qn_color(QNDim);
+    l.font = nt_ui_font(size, weight);
+    l.textColor = nt_color(NTDim);
     l.alignment = NSTextAlignmentCenter;
     l.lineBreakMode = NSLineBreakByTruncatingTail;
     return l;
@@ -240,16 +240,16 @@ static NSTextField *label(CGFloat size, NSFontWeight weight) {
 
 // ---- Text view
 
-@interface QNTextView : NSTextView
+@interface NTTextView : NSTextView
 @end
-@implementation QNTextView
+@implementation NTTextView
 - (void)keyDown:(NSEvent *)e {
-    uint64_t start = qn_timing ? qn_now() : 0;
+    uint64_t start = nt_timing ? nt_now() : 0;
     [super keyDown:e];
-    if (!qn_timing) return;
+    if (!nt_timing) return;
     // With the layout and the drawing that the key caused.
     [self displayIfNeeded];
-    [qn_key_ns addObject:@(qn_now() - start)];
+    [nt_key_ns addObject:@(nt_now() - start)];
 }
 - (void)unmarkText { [super unmarkText]; restyle_changed(); }
 
@@ -296,8 +296,8 @@ static NSTextField *label(CGFloat size, NSFontWeight weight) {
 
 // Centres the text in a wide window. The margin itself is in the paragraph styles, so that heading marks can hang in it.
 - (void)setFrameSize:(NSSize)size {
-    CGFloat side = MAX(0, floor((size.width - qn_space.text_width) / 2 - qn_space.margin));
-    if (self.textContainerInset.width != side) self.textContainerInset = NSMakeSize(side, qn_space.top);
+    CGFloat side = MAX(0, floor((size.width - nt_space.text_width) / 2 - nt_space.margin));
+    if (self.textContainerInset.width != side) self.textContainerInset = NSMakeSize(side, nt_space.top);
     [super setFrameSize:size];
 }
 
@@ -324,7 +324,7 @@ static NSTextField *label(CGFloat size, NSFontWeight weight) {
     NSRange para = [self.string paragraphRangeForRange:NSMakeRange(at, 0)];
     unichar *units = malloc(para.length * sizeof *units);
     [self.string getCharacters:units range:para];
-    uint64_t found = qn_code(line_at(at)) ? 0 : qn_address(units, para.length, at - para.location);
+    uint64_t found = nt_code(line_at(at)) ? 0 : nt_address(units, para.length, at - para.location);
     free(units);
     if (!found) return false;
     NSURL *url = [NSURL URLWithString:[self.string substringWithRange:NSMakeRange(para.location + (found >> 32), found & 0xffffffff)]];
@@ -349,23 +349,23 @@ static NSTextField *label(CGFloat size, NSFontWeight weight) {
 }
 @end
 
-@interface QNPanel : NSPanel
+@interface NTPanel : NSPanel
 @end
-@implementation QNPanel
+@implementation NTPanel
 - (BOOL)canBecomeKeyWindow { return YES; }
-- (void)cancelOperation:(id)sender { qn_push(QN_HIDE, qn_now()); }
+- (void)cancelOperation:(id)sender { nt_push(NT_HIDE, nt_now()); }
 @end
 
-@interface QNEditor : NSObject <NSWindowDelegate, NSTextViewDelegate, NSTextStorageDelegate>
+@interface NTEditor : NSObject <NSWindowDelegate, NSTextViewDelegate, NSTextStorageDelegate>
 @end
-@implementation QNEditor
+@implementation NTEditor
 - (void)textStorage:(NSTextStorage *)storage didProcessEditing:(NSTextStorageEditActions)mask range:(NSRange)range changeInLength:(NSInteger)delta {
     if (!(mask & NSTextStorageEditedCharacters)) return;
     g_changed = g_changed.location == NSNotFound ? range : NSUnionRange(g_changed, range);
 }
 - (void)textDidChange:(NSNotification *)note {
     restyle_changed();
-    qn_push(QN_EDITED, qn_now());
+    nt_push(NT_EDITED, nt_now());
 }
 - (void)textViewDidChangeSelection:(NSNotification *)note {
     // After an edit, `textDidChange` styles the text first.
@@ -374,15 +374,15 @@ static NSTextField *label(CGFloat size, NSFontWeight weight) {
 - (NSDictionary *)textView:(NSTextView *)view shouldChangeTypingAttributes:(NSDictionary *)old toAttributes:(NSDictionary *)new { return typing(); }
 - (BOOL)textView:(NSTextView *)view doCommandBySelector:(SEL)command {
     if (command != @selector(cancelOperation:)) return NO;
-    qn_push(QN_HIDE, qn_now());
+    nt_push(NT_HIDE, nt_now());
     return YES;
 }
-- (BOOL)windowShouldClose:(NSWindow *)window { qn_push(QN_HIDE, qn_now()); return NO; }
+- (BOOL)windowShouldClose:(NSWindow *)window { nt_push(NT_HIDE, nt_now()); return NO; }
 - (void)windowDidChangeOcclusionState:(NSNotification *)note {
-    if (qn_panel.occlusionState & NSWindowOcclusionStateVisible) qn_push(QN_VISIBLE, qn_now());
+    if (nt_panel.occlusionState & NSWindowOcclusionStateVisible) nt_push(NT_VISIBLE, nt_now());
 }
 @end
-static QNEditor *g_delegate;
+static NTEditor *g_delegate;
 
 // The Edit menu carries the usual key equivalents to the text view.
 static void make_menu(void) {
@@ -401,43 +401,43 @@ static void make_menu(void) {
 
 static void make_window(NSRect frame) {
     // No NSWindowStyleMaskMiniaturizable: this app has no Dock icon, so a minimised panel would be hard to get back.
-    qn_panel = [[QNPanel alloc] initWithContentRect:frame
+    nt_panel = [[NTPanel alloc] initWithContentRect:frame
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:YES];
-    qn_panel.titlebarAppearsTransparent = YES;
-    qn_panel.titleVisibility = NSWindowTitleHidden;
-    qn_panel.backgroundColor = qn_color(QNBack);
-    qn_panel.minSize = NSMakeSize(380, 260);
-    qn_panel.level = NSFloatingWindowLevel;
-    qn_panel.releasedWhenClosed = NO;
-    qn_panel.hidesOnDeactivate = NO;
-    qn_panel.animationBehavior = NSWindowAnimationBehaviorNone;
-    qn_panel.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    nt_panel.titlebarAppearsTransparent = YES;
+    nt_panel.titleVisibility = NSWindowTitleHidden;
+    nt_panel.backgroundColor = nt_color(NTBack);
+    nt_panel.minSize = NSMakeSize(380, 260);
+    nt_panel.level = NSFloatingWindowLevel;
+    nt_panel.releasedWhenClosed = NO;
+    nt_panel.hidesOnDeactivate = NO;
+    nt_panel.animationBehavior = NSWindowAnimationBehaviorNone;
+    nt_panel.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
     // An empty toolbar makes the title bar as high as the header, which also centres the three window buttons in it.
-    qn_panel.toolbar = [[NSToolbar alloc] initWithIdentifier:@"empty"];
-    qn_panel.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
-    qn_panel.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+    nt_panel.toolbar = [[NSToolbar alloc] initWithIdentifier:@"empty"];
+    nt_panel.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
+    nt_panel.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
 
-    NSView *icons = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 68, qn_space.header)];
+    NSView *icons = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 68, nt_space.header)];
     CGFloat x = 0;
-    for (QNIcon *icon in @[[[QNIcon alloc] initWithSymbol:@"plus" label:@"New note"], [[QNIcon alloc] initWithSymbol:@"line.3.horizontal" label:@"Note list"]]) {
-        icon.frameOrigin = NSMakePoint(x, (qn_space.header - 28) / 2 + 1);
+    for (NTIcon *icon in @[[[NTIcon alloc] initWithSymbol:@"plus" label:@"New note"], [[NTIcon alloc] initWithSymbol:@"line.3.horizontal" label:@"Note list"]]) {
+        icon.frameOrigin = NSMakePoint(x, (nt_space.header - 28) / 2 + 1);
         x += 30;
         [icons addSubview:icon];
     }
     NSTitlebarAccessoryViewController *right = [NSTitlebarAccessoryViewController new];
     right.view = icons;
     right.layoutAttribute = NSLayoutAttributeTrailing;
-    [qn_panel addTitlebarAccessoryViewController:right];
+    [nt_panel addTitlebarAccessoryViewController:right];
 }
 
-// `view` is what `qn_view` wrote: the selection, the scroll position and the window frame.
-void qn_load(const uint8_t *text, size_t len, const uint8_t *view, size_t view_len) {
+// `view` is what `nt_view` wrote: the selection, the scroll position and the window frame.
+void nt_load(const uint8_t *text, size_t len, const uint8_t *view, size_t view_len) {
     @autoreleasepool {
         NSRect frame = NSMakeRect(0, 0, 560, 400);
         make_window(frame);
-        g_delegate = [QNEditor new];
-        QNSurface *surface = [[QNSurface alloc] initWithFrame:frame];
+        g_delegate = [NTEditor new];
+        NTSurface *surface = [[NTSurface alloc] initWithFrame:frame];
         g_scroll = [[NSScrollView alloc] initWithFrame:frame];
         g_scroll.hasVerticalScroller = YES;
         g_scroll.scrollerStyle = NSScrollerStyleOverlay;
@@ -449,65 +449,65 @@ void qn_load(const uint8_t *text, size_t len, const uint8_t *view, size_t view_l
         g_count.alphaValue = 0;
 
         g_storage = [NSTextStorage new];
-        g_layout = [QNLayout new];
+        g_layout = [NTLayout new];
         g_layout.delegate = g_layout;
         NSTextContainer *box = [[NSTextContainer alloc] initWithSize:NSMakeSize(560, CGFLOAT_MAX)];
         box.widthTracksTextView = YES;
         box.lineFragmentPadding = 0;
         [g_storage addLayoutManager:g_layout];
         [g_layout addTextContainer:box];
-        qn_editor = [[QNTextView alloc] initWithFrame:NSMakeRect(0, 0, 560, 328) textContainer:box];
-        qn_editor.maxSize = NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX);
-        qn_editor.verticallyResizable = YES;
-        qn_editor.autoresizingMask = NSViewWidthSizable;
-        qn_editor.textContainerInset = NSMakeSize(0, qn_space.top);
-        qn_editor.richText = NO;
-        qn_editor.allowsUndo = YES;
-        qn_editor.drawsBackground = NO;
-        qn_editor.insertionPointColor = qn_color(QNAccent);
-        qn_editor.selectedTextAttributes = @{NSBackgroundColorAttributeName: qn_color(QNSelection)};
-        qn_editor.automaticQuoteSubstitutionEnabled = NO;
-        qn_editor.automaticDashSubstitutionEnabled = NO;
-        qn_editor.automaticTextReplacementEnabled = NO;
-        qn_editor.automaticSpellingCorrectionEnabled = NO;
-        g_scroll.documentView = qn_editor;
+        nt_editor = [[NTTextView alloc] initWithFrame:NSMakeRect(0, 0, 560, 328) textContainer:box];
+        nt_editor.maxSize = NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX);
+        nt_editor.verticallyResizable = YES;
+        nt_editor.autoresizingMask = NSViewWidthSizable;
+        nt_editor.textContainerInset = NSMakeSize(0, nt_space.top);
+        nt_editor.richText = NO;
+        nt_editor.allowsUndo = YES;
+        nt_editor.drawsBackground = NO;
+        nt_editor.insertionPointColor = nt_color(NTAccent);
+        nt_editor.selectedTextAttributes = @{NSBackgroundColorAttributeName: nt_color(NTSelection)};
+        nt_editor.automaticQuoteSubstitutionEnabled = NO;
+        nt_editor.automaticDashSubstitutionEnabled = NO;
+        nt_editor.automaticTextReplacementEnabled = NO;
+        nt_editor.automaticSpellingCorrectionEnabled = NO;
+        g_scroll.documentView = nt_editor;
         [surface addSubview:g_scroll];
         [surface addSubview:g_title];
         [surface addSubview:g_count];
         [surface addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
             options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect owner:surface userInfo:nil]];
-        qn_panel.contentView = surface;
+        nt_panel.contentView = surface;
         [surface place];
-        qn_panel.initialFirstResponder = qn_editor;
-        qn_panel.delegate = g_delegate;
+        nt_panel.initialFirstResponder = nt_editor;
+        nt_panel.delegate = g_delegate;
         make_menu();
 
         NSString *body = [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding];
-        qn_editor.string = body;
+        nt_editor.string = body;
         restyle(NSMakeRange(0, body.length));
         g_changed.location = NSNotFound;
         g_storage.delegate = g_delegate;
-        qn_editor.delegate = g_delegate;
+        nt_editor.delegate = g_delegate;
 
         NSString *was = [[NSString alloc] initWithBytes:view length:view_len encoding:NSUTF8StringEncoding];
         unsigned long at = 0, n = 0;
         double scroll = 0, x, y, w, h;
         int got = sscanf(was.UTF8String, "%lu,%lu,%lf,%lf,%lf,%lf,%lf", &at, &n, &scroll, &x, &y, &w, &h);
-        if (got == 7) [qn_panel setFrame:NSMakeRect(x, y, w, h) display:NO]; else [qn_panel center];
-        qn_editor.selectedRange = got >= 2 && at + n <= body.length ? NSMakeRange(at, n) : NSMakeRange(0, 0);
+        if (got == 7) [nt_panel setFrame:NSMakeRect(x, y, w, h) display:NO]; else [nt_panel center];
+        nt_editor.selectedRange = got >= 2 && at + n <= body.length ? NSMakeRange(at, n) : NSMakeRange(0, 0);
         update_active(false);
         update_labels();
         [g_layout ensureLayoutForTextContainer:box];
-        [qn_editor sizeToFit];
+        [nt_editor sizeToFit];
         [g_scroll.contentView scrollToPoint:NSMakePoint(0, scroll)];
         [g_scroll reflectScrolledClipView:g_scroll.contentView];
     }
 }
 
-uint64_t qn_view(uint8_t *out, size_t cap) {
-    if (!qn_panel) return 0;
-    NSRange r = qn_editor.selectedRange;
-    NSRect f = qn_panel.frame;
+uint64_t nt_view(uint8_t *out, size_t cap) {
+    if (!nt_panel) return 0;
+    NSRange r = nt_editor.selectedRange;
+    NSRect f = nt_panel.frame;
     char text[256];
     size_t n = (size_t)snprintf(text, sizeof text, "%lu,%lu,%.1f,%.0f,%.0f,%.0f,%.0f", r.location, r.length,
         g_scroll.contentView.bounds.origin.y, f.origin.x, f.origin.y, f.size.width, f.size.height);
@@ -515,25 +515,25 @@ uint64_t qn_view(uint8_t *out, size_t cap) {
     return n;
 }
 
-void qn_show(void) {
+void nt_show(void) {
     @autoreleasepool {
-        [qn_panel makeKeyAndOrderFront:nil];
-        [qn_panel orderFrontRegardless];
+        [nt_panel makeKeyAndOrderFront:nil];
+        [nt_panel orderFrontRegardless];
         // The pointer may be there already.
-        [(QNSurface *)qn_panel.contentView setInside:NSPointInRect(NSEvent.mouseLocation, qn_panel.frame)];
-        [qn_panel displayIfNeeded];
+        [(NTSurface *)nt_panel.contentView setInside:NSPointInRect(NSEvent.mouseLocation, nt_panel.frame)];
+        [nt_panel displayIfNeeded];
         [CATransaction flush];
     }
 }
 
-void qn_hide(void) {
+void nt_hide(void) {
     @autoreleasepool {
         // Keeps what an input method was composing.
-        if (qn_editor.hasMarkedText) {
-            [qn_editor unmarkText];
-            [qn_editor.inputContext discardMarkedText];
+        if (nt_editor.hasMarkedText) {
+            [nt_editor unmarkText];
+            [nt_editor.inputContext discardMarkedText];
         }
-        [qn_panel orderOut:nil];
+        [nt_panel orderOut:nil];
         g_inside = false;
         g_count.alphaValue = 0;
     }

@@ -1,12 +1,12 @@
 /// The app logic: the note file, the save schedule, the shown/hidden state and the rest timer.
 /// AppKit lives in `native/`. `Native.wait` blocks on the AppKit event loop until something happens
 /// or until the next deadline chosen here, so nothing polls.
-namespace quicknote
+namespace notaloy
 
 const SAVE_DELAY_NS: u64 = 500000000
 const REST_DELAY_S: u64 = 60
 
-// What `Native.wait` returns. `native/quicknote.h` has the same numbers.
+// What `Native.wait` returns. `native/bridge.h` has the same numbers.
 const EV_TIMEOUT: u64 = 0
 const EV_TOGGLE: u64 = 1
 const EV_HIDE: u64 = 2
@@ -16,32 +16,31 @@ const EV_VISIBLE: u64 = 5
 const EV_SHOW: u64 = 6
 
 priv extern service Native {
-    fn start() = "qn_start"
-    fn hotkey(code: u64) -> bool = "qn_hotkey"
-    fn control(path: [u8]) -> bool = "qn_control"
+    fn start() = "nt_start"
+    fn hotkey(code: u64) -> bool = "nt_hotkey"
+    fn control(path: [u8]) -> bool = "nt_control"
     /// Blocks until an event, or until `deadline` (monotonic ns, 0 for none).
-    fn wait(deadline: u64) -> u64 = "qn_wait"
+    fn wait(deadline: u64) -> u64 = "nt_wait"
     /// When the event that `wait` returned last happened, in monotonic ns.
-    fn event_at() -> u64 = "qn_event_at"
-    fn now() -> u64 = "qn_now"
+    fn event_at() -> u64 = "nt_event_at"
+    fn now() -> u64 = "nt_now"
     /// The CPU time this process has used, in ns.
-    fn cpu() -> u64 = "qn_cpu"
-    fn pid() -> u64 = "qn_pid"
-    fn load(text: [u8], view: [u8]) = "qn_load"
-    fn show() = "qn_show"
-    fn hide() = "qn_hide"
+    fn cpu() -> u64 = "nt_cpu"
+    fn pid() -> u64 = "nt_pid"
+    fn load(text: [u8], view: [u8]) = "nt_load"
+    fn show() = "nt_show"
+    fn hide() = "nt_hide"
     /// These two return the length, and fill `out` only when it is long enough.
-    fn text(mut out: [u8]) -> u64 = "qn_text"
-    fn view(mut out: [u8]) -> u64 = "qn_view"
-    fn bundle_parent(mut out: [u8]) -> u64 = "qn_bundle_parent"
+    fn text(mut out: [u8]) -> u64 = "nt_text"
+    fn view(mut out: [u8]) -> u64 = "nt_view"
     /// Starts this binary again with these arguments (one per line) and ends this process.
     /// Returns only when that failed.
-    fn renew(args: [u8]) = "qn_renew"
+    fn renew(args: [u8]) = "nt_renew"
 }
 
 pub struct Options {
     notes: str = ""
-    key: str = "M"
+    key: str = "N"
     control: str = ""
     view: str = ""
     rest: bool = true
@@ -213,14 +212,18 @@ pub fn main() -> u8 {
 fn run() -> u8 needs { Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
     let opts = try { parse_args(std.os.args())? } catch {
         std.Malformed { .. } | std.Overflow { .. } => {
-            std.sys.Stdio.eprintln("usage: QuickNoteUI [--notes DIR] [--key N|M|J|K|B|H] [--no-rest] [--rest-after SECONDS] [--control FIFO]")
+            std.sys.Stdio.eprintln("usage: Notaloy [--notes DIR] [--key N|M|J|K|B|H] [--no-rest] [--rest-after SECONDS] [--control FIFO]")
             return 2
         }
     }
     if opts.notes.len() == 0 {
-        opts.notes = std.path.join(filled { mut out => Native.bundle_parent(mut out) }, "test-notes")
+        let .Some(home) = std.sys.Env.var("HOME") else {
+            std.sys.Stdio.eprintln("notaloy: HOME is not set, and there is no --notes folder")
+            return 2
+        }
+        opts.notes = std.path.join(home, "Notes")
     }
-    let path = std.path.join(opts.notes, "note.md")
+    let path = std.path.join(opts.notes, "scratch.md")
     let s = State { opts: move opts, path: move path }
     Native.start()
     log("start rested=${s.opts.rested} rest=${s.opts.rest} notes=${s.opts.notes}")

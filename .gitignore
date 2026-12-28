@@ -1,6 +1,5 @@
 .build/
-QuickNoteUI.app/
-test-notes/
+Notaloy.app/
 __pycache__/
 .DS_Store
 *.log

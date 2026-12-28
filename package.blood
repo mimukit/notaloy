@@ -1,10 +1,11 @@
 Package {
-    name: "quicknote"
+    name: "notaloy"
     version: "0.1.0"
-    entry: "quicknote.main"
+    src: "src"
+    entry: "notaloy.main"
     toolchain: "0.0.25"
     ffi: .Some { value: Ffi {
-        symbols: ["qn_*"]
+        symbols: ["nt_*"]
         macos: Link {
             c_sources: ["native/app.m", "native/editor.m", "native/theme.m", "native/layout.m", "native/control.m"]
             c_flags: ["-fobjc-arc"]

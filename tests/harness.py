@@ -1,15 +1,16 @@
-"""Starts QuickNoteUI.app through `open`, sends it commands and reads its log. Used by check.py and measure.py."""
+"""Starts Notaloy.app through `open`, sends it commands and reads its log. Used by the checks and measure.py."""
 import hashlib, os, re, shutil, subprocess, time
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
-APP = os.path.join(ROOT, "QuickNoteUI.app")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+APP = os.path.join(ROOT, "Notaloy.app")
 
 class Note:
     def __init__(self, folder, key, *args, text=""):
+        assert folder.startswith(os.path.join(ROOT, ".build")), "tests never use the real notes folder"
         self.dir = folder
         shutil.rmtree(self.dir, ignore_errors=True)
         os.makedirs(self.dir)
-        self.fifo, self.logfile, self.path = (os.path.join(self.dir, f) for f in ("control", "log", "note.md"))
+        self.fifo, self.logfile, self.path = (os.path.join(self.dir, f) for f in ("control", "log", "scratch.md"))
         os.mkfifo(self.fifo)
         open(self.logfile, "w").close()
         if text: open(self.path, "w").write(text)
@@ -34,7 +35,7 @@ class Note:
         with open(self.fifo, "w") as f: f.write("".join(l + "\n" for l in lines))
     def note(self): return open(self.path, "rb").read()
     def pids(self):
-        out = subprocess.run(["pgrep", "-f", f"^{APP}/Contents/MacOS/QuickNoteUI.*{self.dir}"], capture_output=True, text=True).stdout
+        out = subprocess.run(["pgrep", "-f", f"^{APP}/Contents/MacOS/Notaloy.*{self.dir}"], capture_output=True, text=True).stdout
         return [int(p) for p in out.split()]
     def quit(self):
         self.send("quit"); self.wait(" quit")

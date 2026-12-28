@@ -1,8 +1,8 @@
 /// What each paragraph is, and what each of its characters is for. Offsets are UTF-16 units, as AppKit
 /// counts them. Nothing here changes the text.
-namespace quicknote
+namespace notaloy
 
-// Paragraph kinds. 1 to 6 are headings. `native/quicknote.h` has the same numbers.
+// Paragraph kinds. 1 to 6 are headings. `native/bridge.h` has the same numbers.
 pub const BODY: u64 = 0
 pub const LIST: u64 = 7
 pub const TASK: u64 = 8
@@ -12,7 +12,7 @@ pub const CODE_LINE: u64 = 11
 pub const FENCE_OPEN: u64 = 12
 pub const FENCE_CLOSE: u64 = 13
 
-// Character flags. `native/quicknote.h` has the same numbers.
+// Character flags. `native/bridge.h` has the same numbers.
 pub const MARK: u16 = 1 // hidden outside the cursor's line
 pub const BOLD: u16 = 2
 pub const ITALIC: u16 = 4
@@ -206,7 +206,7 @@ fn paragraph(text: [u16], in_code: bool, mut flags: [u16]) -> u64 {
     LIST + nested
 }
 
-@export("qn_paragraph")
+@export("nt_paragraph")
 pub fn exported_paragraph(text: [u16], in_code: u64, mut flags: [u16]) -> u64 { paragraph(text, in_code == 1, mut flags) }
 
 /// The http or https address of the link around unit `i` of a paragraph, as start * 2^32 + length, or 0.
@@ -230,7 +230,7 @@ fn address(text: [u16], i: u64) -> u64 {
     0
 }
 
-@export("qn_address")
+@export("nt_address")
 pub fn exported_address(text: [u16], i: u64) -> u64 { address(text, i) }
 
 /// The paragraph that names the note, as start * 2^32 + length: the first heading, or else the first line with text.
@@ -256,7 +256,7 @@ fn title(text: [u16]) -> u64 {
     first
 }
 
-@export("qn_title")
+@export("nt_title")
 pub fn exported_title(text: [u16]) -> u64 { title(text) }
 
 /// Runs of text between spaces that have a letter or a digit, so that `-` and `##` do not count.
@@ -270,5 +270,5 @@ fn words(text: [u16]) -> u64 {
     n
 }
 
-@export("qn_words")
+@export("nt_words")
 pub fn exported_words(text: [u16]) -> u64 { words(text) }

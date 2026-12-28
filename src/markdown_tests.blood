@@ -1,4 +1,4 @@
-namespace quicknote
+namespace notaloy
 
 priv fn units(line: str) -> Vec<u16> {
     let out: Vec<u16> = []

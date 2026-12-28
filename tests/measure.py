@@ -1,13 +1,13 @@
-"""Measures QuickNote's memory, CPU time and time to visible. Run it through measure.sh.
+"""Measures Notaloy's memory, CPU time and time to visible. Run it through measure.sh.
 
-Every run is a new process from QuickNoteUI.app. All runs wait at the same time, each with its own hotkey
+Every run is a new process from Notaloy.app. All runs wait at the same time, each with its own hotkey
 and notes folder. A lock lets only one run at a time open its window, type or read numbers."""
 import csv, ctypes, os, re, statistics, subprocess, sys, threading, time
 from harness import ROOT, Note, pid_of
 
 RUNS = int(os.environ.get("RUNS", 3))
 LONG = int(os.environ.get("HIDDEN_SECONDS", 300))
-OUT = os.path.join(ROOT, os.environ.get("OUT", "results"))
+OUT = os.path.join(ROOT, os.environ.get("OUT", ".build/results"))
 STATES = ["1 launched, never shown", "2 window open", "3 after 200 characters", "4 hidden 30 s",
           "5 hidden 5 min", "6 shown again", "7 hidden 5 min after 10 cycles"]
 SEED = "# Test note\n\nSome **bold** words and a list:\n" + "".join(f"- [ ] task {i}\n- item **{i}**\n" for i in range(20))

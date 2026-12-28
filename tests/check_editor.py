@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Stage 2 checks of the design: the file never changes by itself, and editing works across hidden marks.
+"""Editor checks: the file never changes by itself, and editing works across hidden marks.
 All input is simulated inside the app through --control."""
 import os, random, re, subprocess, sys, time
 import harness
 from harness import ROOT, pid_of, sha, view_of
 
-SAMPLE = open(os.path.join(ROOT, "sample", "note.md"), encoding="utf-8").read()
+SAMPLE = open(os.path.join(ROOT, "tests", "sample.md"), encoding="utf-8").read()
 BUILD = os.path.join(ROOT, ".build")
 failures = []
 
@@ -178,7 +178,7 @@ def timing():
         time.sleep(0.7)
         n.quit()
 
-subprocess.check_call(["clang", "-fobjc-arc", os.path.join(ROOT, "tools", "clipboard.m"), "-framework", "AppKit", "-o", os.path.join(BUILD, "clipboard")])
+subprocess.check_call(["clang", "-fobjc-arc", os.path.join(ROOT, "tests", "clipboard.m"), "-framework", "AppKit", "-o", os.path.join(BUILD, "clipboard")])
 parts = {f.__name__: f for f in (unchanged, movement, editing, timing, cycles)}
 for name in sys.argv[1:] or parts: parts[name]()
 print(f"{len(failures)} failure(s)")
