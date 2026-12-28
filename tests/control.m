@@ -63,16 +63,19 @@ static void type(unichar c, NSEventModifierFlags flags) {
     fprintf(stderr, "control: no key for U+%04X\n", c);
 }
 
+// The footer has the word count or a notice, never text of the note.
+static NSTextField *footer(void) { return (NSTextField *)nt_panel.contentView.subviews.lastObject; }
+
 static void probe(void) {
     NSMutableString *fonts = [NSMutableString new];
     [nt_editor.textStorage enumerateAttribute:NSFontAttributeName inRange:NSMakeRange(0, nt_editor.string.length) options:0
         usingBlock:^(NSFont *font, NSRange r, BOOL *stop) {
             if (fonts.length < 400) [fonts appendFormat:@" %lu+%lu:%@/%.0f", r.location, r.length, font.fontName, font.pointSize];
         }];
-    fprintf(stderr, "probe pid=%d panel=%d text_view=%d key=%d selected=%lu+%lu scroll=%.1f active=%lu+%lu length=%lu marked=%d restyles=%llu restyled=%lu+%lu undo=%d windows=%lu fonts=%s\n",
+    fprintf(stderr, "probe pid=%d panel=%d text_view=%d key=%d selected=%lu+%lu scroll=%.1f active=%lu+%lu length=%lu marked=%d restyles=%llu restyled=%lu+%lu undo=%d windows=%lu editable=%d footer=\"%s\"/%.0f fonts=%s\n",
         getpid(), nt_panel != nil, nt_editor != nil, nt_panel.keyWindow, nt_editor.selectedRange.location, nt_editor.selectedRange.length,
         nt_editor.enclosingScrollView.contentView.bounds.origin.y, ((NTLayout *)nt_editor.layoutManager).active.location, ((NTLayout *)nt_editor.layoutManager).active.length, nt_editor.string.length, nt_editor.hasMarkedText,
-        nt_restyles, nt_restyled.location, nt_restyled.length, nt_editor.undoManager.canUndo, NSApp.windows.count, fonts.UTF8String);
+        nt_restyles, nt_restyled.location, nt_restyled.length, nt_editor.undoManager.canUndo, NSApp.windows.count, nt_editor.editable, footer().stringValue.UTF8String ?: "", footer().alphaValue, fonts.UTF8String);
 }
 
 // A point just inside the left edge of a character, from the cursor positions of its line. The rectangle of a glyph is
