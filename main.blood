@@ -1,0 +1,260 @@
+/// The app logic: the note file, the save schedule, the shown/hidden state and the rest timer.
+/// AppKit lives in `native/`. `Native.wait` blocks on the AppKit event loop until something happens
+/// or until the next deadline chosen here, so nothing polls.
+namespace quicknote
+
+const SAVE_DELAY_NS: u64 = 500000000
+const REST_DELAY_S: u64 = 60
+
+// What `Native.wait` returns. `native/quicknote.h` has the same numbers.
+const EV_TIMEOUT: u64 = 0
+const EV_TOGGLE: u64 = 1
+const EV_HIDE: u64 = 2
+const EV_QUIT: u64 = 3
+const EV_EDITED: u64 = 4
+const EV_VISIBLE: u64 = 5
+const EV_SHOW: u64 = 6
+
+priv extern service Native {
+    fn start() = "qn_start"
+    fn hotkey(code: u64) -> bool = "qn_hotkey"
+    fn control(path: [u8]) -> bool = "qn_control"
+    /// Blocks until an event, or until `deadline` (monotonic ns, 0 for none).
+    fn wait(deadline: u64) -> u64 = "qn_wait"
+    /// When the event that `wait` returned last happened, in monotonic ns.
+    fn event_at() -> u64 = "qn_event_at"
+    fn now() -> u64 = "qn_now"
+    /// The CPU time this process has used, in ns.
+    fn cpu() -> u64 = "qn_cpu"
+    fn pid() -> u64 = "qn_pid"
+    fn load(text: [u8], view: [u8]) = "qn_load"
+    fn show() = "qn_show"
+    fn hide() = "qn_hide"
+    /// These two return the length, and fill `out` only when it is long enough.
+    fn text(mut out: [u8]) -> u64 = "qn_text"
+    fn view(mut out: [u8]) -> u64 = "qn_view"
+    fn bundle_parent(mut out: [u8]) -> u64 = "qn_bundle_parent"
+    /// Starts this binary again with these arguments (one per line) and ends this process.
+    /// Returns only when that failed.
+    fn renew(args: [u8]) = "qn_renew"
+}
+
+pub struct Options {
+    notes: str = ""
+    key: str = "M"
+    control: str = ""
+    view: str = ""
+    rest: bool = true
+    rested: bool = false
+    rest_after_s: u64 = REST_DELAY_S
+}
+
+struct State {
+    opts: Options
+    path: str
+    visible: bool = false
+    /// Whether the panel and the text view exist.
+    made: bool = false
+    dirty: bool = false
+    save_at: u64 = 0
+    rest_at: u64 = 0
+    asked_at: u64 = 0
+}
+
+pub fn parse_args(args: Vec<str>) -> Options fails { std.Malformed, std.Overflow } {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        let name = args[i].clone()
+        i += 1
+        if name == "--no-rest" { o.rest = false; continue }
+        if name == "--rested" { o.rested = true; continue }
+        if i == args.len() { fail std.Malformed { at: i } }
+        let value = args[i].clone()
+        i += 1
+        if name == "--notes" { o.notes = move value }
+        else if name == "--key" { o.key = move value }
+        else if name == "--control" { o.control = move value }
+        else if name == "--view" { o.view = move value }
+        else if name == "--rest-after" { o.rest_after_s = std.num.parse_u64(value)? }
+        else { fail std.Malformed { at: i - 2 } }
+    }
+    o
+}
+
+/// The arguments for the rested process, one per line.
+pub fn rested_args(o: Options, view: str) -> str {
+    let out = "--rested\n--notes\n${o.notes}\n--key\n${o.key}\n--rest-after\n${o.rest_after_s}\n--view\n$view"
+    if o.control.len() > 0 { out.push("\n--control\n${o.control}") }
+    out
+}
+
+/// The virtual key codes of the letters that the hotkey may use.
+pub fn key_code(letter: str) -> Option<u64> {
+    if letter == "N" { return .Some(45) }
+    if letter == "M" { return .Some(46) }
+    if letter == "J" { return .Some(38) }
+    if letter == "K" { return .Some(40) }
+    if letter == "B" { return .Some(11) }
+    if letter == "H" { return .Some(4) }
+    .None
+}
+
+fn log(text: str) needs { Native, std.sys.Clock, std.sys.Stdio } {
+    let wall = std.time.format_rfc3339(std.sys.Clock.wall())
+    std.sys.Stdio.eprintln("$wall mono_ns=${Native.now()} pid=${Native.pid()} cpu_ns=${Native.cpu()} $text")
+}
+
+priv fn filled(fill: |mut [u8]| -> u64) -> str {
+    let bytes: Vec<u8> = []
+    let n = fill(mut bytes)
+    if n == 0 { return "" }
+    bytes = Vec.filled<u8>(n, 0u8)
+    let _ = fill(mut bytes)
+    std.text.from_utf8(bytes) ?? ""
+}
+
+/// Registers Ctrl+Option+letter, and tries the other letters when macOS refuses it.
+fn register(mut o: Options) -> bool needs { Native, std.sys.Clock, std.sys.Stdio } {
+    let tries: Vec<str> = [o.key.clone(), "N", "M", "J", "K", "B"]
+    for letter in tries {
+        let .Some(code) = key_code(letter) else {
+            log("error hotkey_unknown key=$letter")
+            continue
+        }
+        if Native.hotkey(code) {
+            o.key = letter.clone()
+            log("hotkey_registered key=ctrl+option+$letter")
+            return true
+        }
+        log("error hotkey_refused key=ctrl+option+$letter")
+    }
+    false
+}
+
+/// Writes the note through a temporary file and a rename. Keeps `dirty` when that fails.
+fn save(mut s: State, why: str) -> bool needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    s.save_at = 0
+    if !s.dirty { return true }
+    let text = filled { mut out => Native.text(mut out) }
+    try {
+        std.sys.Fs.make_dir_all(s.opts.notes)?
+        std.sys.Fs.write_atomic(s.path, text)?
+        s.dirty = false
+        log("saved why=$why bytes=${text.len()}")
+        true
+    } catch {
+        std.sys.IoError { path, .. } => {
+            log("error save_failed why=$why path=$path")
+            false
+        }
+    }
+}
+
+/// Reads the note. `.None` when a file is there but cannot be read, so that it is never overwritten.
+fn read_note(path: str) -> Option<str> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .Some("") } else { .None }
+        std.Malformed { .. } => .None
+    }
+}
+
+fn show(mut s: State, asked_at: u64) needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    if !s.made {
+        let .Some(text) = read_note(s.path) else {
+            log("error load_failed path=${s.path}")
+            return
+        }
+        Native.load(text, s.opts.view)
+        s.made = true
+        log("window_created bytes=${text.len()}")
+    }
+    s.visible = true
+    s.rest_at = 0
+    s.asked_at = asked_at
+    Native.show()
+    log("show ordered_us=${(Native.now() - asked_at) / 1000} view=${filled { mut out => Native.view(mut out) }}")
+}
+
+fn hide(mut s: State) needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    Native.hide()
+    s.visible = false
+    log("hide view=${filled { mut out => Native.view(mut out) }}")
+    let _ = save(mut s, "hide")
+    if s.opts.rest { s.rest_at = Native.now() + s.opts.rest_after_s * 1000000000 }
+}
+
+/// Starts anew without a window, to give the memory of the window back.
+fn rest(mut s: State) needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    s.rest_at = 0
+    if !save(mut s, "rest") {
+        // The text stays in memory. Try again after another rest period.
+        log("error rest_refused reason=save_failed")
+        s.rest_at = Native.now() + s.opts.rest_after_s * 1000000000
+        return
+    }
+    let view = filled { mut out => Native.view(mut out) }
+    log("rest_begin view=$view")
+    Native.renew(rested_args(s.opts, view))
+    log("error rest_failed reason=restart")
+    let _ = register(mut s.opts)
+}
+
+priv fn earliest(a: u64, b: u64) -> u64 {
+    if a == 0 { return b }
+    if b == 0 { return a }
+    std.num.min(a, b)
+}
+
+pub fn main() -> u8 {
+    provide { Native, std.sys.Host } { run() }
+}
+
+fn run() -> u8 needs { Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
+    let opts = try { parse_args(std.os.args())? } catch {
+        std.Malformed { .. } | std.Overflow { .. } => {
+            std.sys.Stdio.eprintln("usage: QuickNoteUI [--notes DIR] [--key N|M|J|K|B|H] [--no-rest] [--rest-after SECONDS] [--control FIFO]")
+            return 2
+        }
+    }
+    if opts.notes.len() == 0 {
+        opts.notes = std.path.join(filled { mut out => Native.bundle_parent(mut out) }, "test-notes")
+    }
+    let path = std.path.join(opts.notes, "note.md")
+    let s = State { opts: move opts, path: move path }
+    Native.start()
+    log("start rested=${s.opts.rested} rest=${s.opts.rest} notes=${s.opts.notes}")
+    if !register(mut s.opts) {
+        log("error hotkey_none")
+        return 1
+    }
+    if s.opts.control.len() > 0 && !Native.control(s.opts.control) { log("error control_failed") }
+    log("ready")
+    loop {
+        let event = Native.wait(earliest(s.save_at, s.rest_at))
+        let at = Native.event_at()
+        if event == EV_TOGGLE {
+            log("summon visible=${s.visible}")
+            if s.visible { hide(mut s) } else { show(mut s, at) }
+        } else if event == EV_SHOW {
+            if !s.visible { show(mut s, at) }
+        } else if event == EV_HIDE {
+            if s.visible { hide(mut s) }
+        } else if event == EV_EDITED {
+            s.dirty = true
+            s.save_at = at + SAVE_DELAY_NS
+        } else if event == EV_VISIBLE {
+            if s.asked_at > 0 { log("visible latency_us=${(at - s.asked_at) / 1000}") }
+            s.asked_at = 0
+        } else if event == EV_QUIT {
+            if save(mut s, "quit") {
+                log("quit")
+                return 0
+            }
+            show(mut s, at)
+        }
+        let now = Native.now()
+        if s.save_at > 0 && now >= s.save_at { let _ = save(mut s, "edit") }
+        if s.rest_at > 0 && now >= s.rest_at { rest(mut s) }
+    }
+}
