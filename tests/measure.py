@@ -1,7 +1,8 @@
-"""Measures Notaloy's memory, CPU time and time to visible. Run it through measure.sh.
+"""Measures memory, CPU time and time to visible. Run it through scripts/measure.sh. docs/perf/README.md explains it.
 
-Every run is a new process from Notaloy.app. All runs wait at the same time, each with its own hotkey
-and notes folder. A lock lets only one run at a time open its window, type or read numbers."""
+Every run is a new process. All runs wait at the same time, each with its own hotkey and notes folder. A lock lets
+only one run at a time open its window, type or read numbers. The runs use the test build, because they need its
+simulated input. `release` then measures the release build in the states that need no input."""
 import csv, ctypes, os, re, statistics, subprocess, sys, threading, time
 from harness import ROOT, Note, pid_of
 
@@ -117,18 +118,46 @@ def after_rest():
         summon(n, 0, "rest", "after rest")
     n.quit()
 
+RELEASE = os.path.join(ROOT, "build", "Notaloy.app")
+
+def release():
+    """The release build: launched, with an open window, and rested. It has no simulated input, so `open` shows the window,
+    and the rested process starts with the same arguments that the app gives it."""
+    folder = os.path.join(ROOT, ".build", "measure", "release")
+    os.makedirs(folder, exist_ok=True)
+    open(os.path.join(folder, "scratch.md"), "w").write(SEED)
+    for run in range(1, RUNS + 1):
+        for state, args, wait in ((1, [], 10), (2, [], 3), (5, ["--rested", "--view", "0,0,0.0,575,505,560,400"], LONG if run == 1 else 30)):
+            if state != 2:
+                subprocess.check_call(["open", "-n", "-g", RELEASE, "--args", "--notes", folder, "--key", "H", *args])
+            else:
+                subprocess.check_call(["open", RELEASE])
+            time.sleep(wait)
+            pids = [int(p) for p in subprocess.run(["pgrep", "-f", f"^{RELEASE}/Contents/MacOS/Notaloy .*{folder}"], capture_output=True, text=True).stdout.split()]
+            if len(pids) != 1: problems.append(f"release run {run} state {state}: processes {pids}"); return
+            name = STATES[state - 1] if state != 5 else f"rested for {wait} s"
+            rows.append(["release", run, name, pids[0], footprint(pids[0]), rss(pids[0]), len(tree(pids[0])) - 1, time.strftime("%Y-%m-%dT%H:%M:%S%z")])
+            print(f"release  run {run}  {name:32} {rows[-1][4] / 1e6:7.2f} MB", flush=True)
+            if state != 1:
+                subprocess.run(["osascript", "-e", 'tell application id "com.mimukit.notaloy" to quit'])
+                time.sleep(1)
+
 def save(name, head, body):
     with open(os.path.join(OUT, name), "w", newline="") as f: csv.writer(f).writerows([head] + body)
 
 start = time.time()
+# Another copy of the release app may be the owner's own.
+other = subprocess.run(["pgrep", "-f", "/Notaloy.app/Contents/MacOS/Notaloy"], capture_output=True, text=True).stdout.split()
+if other: sys.exit(f"Notaloy runs already (PID {', '.join(other)}). Quit it first.")
 keys = iter("NMJKBH")
 threads = [threading.Thread(target=one, args=(run, mode, next(keys))) for run in range(1, RUNS + 1) for mode in ("rest", "no-rest")]
 for t in threads: t.start()
 for t in threads: t.join()
 try: after_rest()
 except BaseException as e: problems.append(f"after rest latency: {type(e).__name__} {e}")
+release()
 order = {s: i for i, s in enumerate(STATES)}
-rows.sort(key=lambda r: (r[0], r[1], order[r[2]])); cpu_rows.sort()
+rows.sort(key=lambda r: (r[0], r[1], order.get(r[2], 9))); cpu_rows.sort()
 save("memory.csv", ["mode", "run", "state", "pid", "footprint_bytes", "rss_bytes", "child_processes", "time"], rows)
 save("latency.csv", ["mode", "run", "kind", "hotkey_to_visible_us", "hotkey_to_ordered_front_us"], latencies)
 save("cpu.csv", ["mode", "run", "state", "cpu_ms_while_hidden"], cpu_rows)
@@ -139,6 +168,7 @@ for mode in ("rest", "no-rest"):
         got = [r[4] / 1e6 for r in rows if r[0] == mode and r[2] == s]
         old = [r[5] / 1e6 for r in rows if r[0] == mode and r[2] == s]
         if got: lines.append(f"{mode:8} {s:32} " + " ".join(f"{g:7.2f}" for g in got) + f"   median {statistics.median(got):7.2f}   RSS median {statistics.median(old):7.2f}")
+lines += [f"release  {r[2]:32} run {r[1]} {r[4] / 1e6:7.2f}" for r in rows if r[0] == "release"]
 lines += ["", "CPU ms used while hidden"]
 for mode in ("rest", "no-rest"):
     for s in (STATES[4], STATES[6]):
