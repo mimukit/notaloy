@@ -1,3 +1,5 @@
+> [Plan 0002](0002-plan-notaloy-blood-v1-2026-12-29.md) replaces this plan.
+
 # Plan: Notaloy MVP
 
 Grilled: 2026-10-29
