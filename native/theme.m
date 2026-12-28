@@ -2,6 +2,7 @@
 #import "bridge.h"
 
 const NTSpace nt_space = {
+    .width = 560, .height = 400, .min_width = 380, .min_height = 260,
     .header = 38, .footer = 34, .margin = 40, .top = 14, .bottom = 20, .text_width = 680,
     .indent = 22, .bullet_column = 20, .task_column = 28, .box = 15,
     .quote_indent = 18, .quote_bar = 3, .code_pad = 14, .tick = 4,
@@ -45,7 +46,8 @@ NSColor *nt_color(NTColor role) {
     return made[role];
 }
 
-NSFont *nt_ui_font(CGFloat size, NSFontWeight weight) { return [NSFont systemFontOfSize:size weight:weight]; }
+NSFont *nt_title_font(void) { return [NSFont systemFontOfSize:13 weight:NSFontWeightMedium]; }
+NSFont *nt_count_font(void) { return [NSFont systemFontOfSize:12 weight:NSFontWeightRegular]; }
 
 static int row(uint64_t line) {
     uint64_t kind = line & 255;

@@ -7,7 +7,7 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["nt_*"]
         macos: Link {
-            c_sources: ["native/app.m", "native/editor.m", "native/theme.m", "native/layout.m", "native/control.m"]
+            c_sources: ["native/app.m", "native/status.m", "native/restart.m", "native/window.m", "native/editor.m", "native/layout.m", "native/theme.m"]
             c_flags: ["-fobjc-arc"]
             frameworks: ["AppKit", "Carbon", "QuartzCore"]
         }

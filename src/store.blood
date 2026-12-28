@@ -1,0 +1,27 @@
+/// The note file. Nothing else in the app reads or writes files.
+namespace notaloy
+
+/// The one note that the app opens for now.
+const NOTE_NAME: str = "scratch.md"
+
+pub struct Note { folder: str, path: str }
+
+pub fn Note.in_folder(folder: str) -> Note {
+    Note { folder: folder.clone(), path: std.path.join(folder, NOTE_NAME) }
+}
+
+/// The text of the note, and `""` when there is no file yet. `.None` when there is a file that the app cannot read
+/// or that is not UTF-8. The app must not save then, because that would replace the file.
+pub fn Note.read(n: Note) -> Option<str> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.read_text(n.path)?) } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .Some("") } else { .None }
+        std.Malformed { .. } => .None
+    }
+}
+
+/// Writes a temporary file next to the note and renames it. After a failure the old file is still whole.
+/// Makes the folder, and touches no other file in it.
+pub fn Note.write(n: Note, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(n.folder)?
+    std.sys.Fs.write_atomic(n.path, text)?
+}

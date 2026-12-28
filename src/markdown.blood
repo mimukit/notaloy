@@ -233,8 +233,8 @@ fn address(text: [u16], i: u64) -> u64 {
 @export("nt_address")
 pub fn exported_address(text: [u16], i: u64) -> u64 { address(text, i) }
 
-/// The paragraph that names the note, as start * 2^32 + length: the first heading, or else the first line with text.
-fn title(text: [u16]) -> u64 {
+/// The line that names the note, as start * 2^32 + length: the first heading, or else the first line with text.
+fn title_line(text: [u16]) -> u64 {
     let start: u64 = 0
     let first: u64 = 0
     let in_code = false
@@ -256,8 +256,32 @@ fn title(text: [u16]) -> u64 {
     first
 }
 
+const NO_TITLE: str = "New note"
+
+/// Writes the title without its marks, and returns its length. It ends early when `out` is full.
+fn title(text: [u16], mut out: [u16]) -> u64 {
+    let found = title_line(text)
+    let n: u64 = 0
+    if found > 0 {
+        let start = found / 4294967296
+        let line = text[start..start + found % 4294967296]
+        let flags = Vec.filled<u16>(line.len(), 0)
+        let _ = paragraph(line, false, mut flags)
+        for i in 0..line.len() {
+            if n == out.len() { break }
+            if flags[i] & (MARK | LEAD | GAP | BULLET | BOX) == 0 { out[n] = line[i]; n += 1 }
+        }
+        // Not half of an emoji.
+        if n > 0 && out[n - 1] >= 0xD800 && out[n - 1] < 0xDC00 { n -= 1 }
+    }
+    if n == 0 {
+        for b in std.bytes.of_str(NO_TITLE) { if n < out.len() { out[n] = b.to_u16(); n += 1 } }
+    }
+    n
+}
+
 @export("nt_title")
-pub fn exported_title(text: [u16]) -> u64 { title(text) }
+pub fn exported_title(text: [u16], mut out: [u16]) -> u64 { title(text, mut out) }
 
 /// Runs of text between spaces that have a letter or a digit, so that `-` and `##` do not count.
 fn words(text: [u16]) -> u64 {

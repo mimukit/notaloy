@@ -1,0 +1,110 @@
+/// The bridge to AppKit. `Native` declares the C functions of `native/`, and `Desktop` is what the rest of
+/// the app uses. Tests give `Desktop` another layer, so the logic runs without a window.
+///
+/// Rules, which `native/bridge.h` repeats for the other side:
+/// - Thread: every call runs on the main thread, and so does every call from Objective-C into an `@export`.
+///   `wait` is the only call that blocks. It runs the AppKit event loop.
+/// - Memory: a slice is borrowed for the time of the call. Neither side keeps a pointer or frees memory of the other.
+/// - Errors: a C function reports a failure in its result and changes nothing. Objective-C exceptions do not cross.
+namespace notaloy
+
+/// The result of `nt_text` when AppKit has text that UTF-8 cannot hold, such as half a surrogate pair.
+const NO_TEXT: u64 = 18446744073709551615
+
+priv extern service Native {
+    fn start(menu: [u8]) = "nt_start"
+    fn hotkey(code: u64) -> bool = "nt_hotkey"
+    fn wait(deadline: u64) -> u64 = "nt_wait"
+    fn event_at() -> u64 = "nt_event_at"
+    fn now() -> u64 = "nt_now"
+    fn load(text: [u8], view: [u8], editable: bool) = "nt_load"
+    fn show() = "nt_show"
+    fn hide() = "nt_hide"
+    /// These two return the length, and fill `out` only when it is long enough.
+    fn text(mut out: [u8]) -> u64 = "nt_text"
+    fn view(mut out: [u8]) -> u64 = "nt_view"
+    fn notice(text: [u8]) = "nt_notice"
+    fn renew(args: [u8]) = "nt_renew"
+    fn tracing() -> bool = "nt_tracing"
+    fn trace(text: [u8]) = "nt_trace"
+}
+
+/// `native/bridge.h` has the same order.
+@derive(Copy, Eq, Show)
+pub enum Event { Deadline, Toggle, Hide, Quit, Edited, Visible, Show }
+
+/// What happened, and when, in monotonic ns.
+@derive(Copy)
+pub struct Happened { event: Event, at: u64 }
+
+pub service Desktop {
+    /// Makes the menu bar item. `menu` is `keys.EDIT_MENU`.
+    fn start(menu: str)
+    /// Registers Ctrl+Option and this key code. False when macOS refuses it.
+    fn hotkey(code: u64) -> bool
+    /// Blocks until an event, or until `deadline` (0 for none).
+    fn wait(deadline: u64) -> Happened
+    fn now() -> u64
+    /// Makes the window when there is none, and puts the note in it.
+    fn load(text: str, view: str, editable: bool)
+    fn show()
+    fn hide()
+    /// The text of the note. `.None` when it cannot be written as UTF-8.
+    fn text() -> Option<str>
+    /// The cursor, the scroll position and the window frame, for `load` after a restart. `""` without a window.
+    fn view() -> str
+    /// Tells the user about a problem until it is `""` again.
+    fn notice(text: str)
+    /// Starts this app again with these arguments, one for each line, and ends this process.
+    /// Comes back only when that failed. The hotkey is gone then.
+    fn renew(args: str)
+    /// Whether this is the test build, which writes a trace of what happens. It never has text of the note.
+    fn tracing() -> bool
+    fn trace(text: str)
+}
+
+priv fn event_of(n: u64) -> Event {
+    if n == 1 { return .Toggle }
+    if n == 2 { return .Hide }
+    if n == 3 { return .Quit }
+    if n == 4 { return .Edited }
+    if n == 5 { return .Visible }
+    if n == 6 { return .Show }
+    .Deadline
+}
+
+priv fn filled(fill: |mut [u8]| -> u64) -> Option<str> {
+    let bytes: Vec<u8> = []
+    let n = fill(mut bytes)
+    if n == NO_TEXT { return .None }
+    if n == 0 { return .Some("") }
+    bytes = Vec.filled<u8>(n, 0u8)
+    let _ = fill(mut bytes)
+    try { .Some(std.text.from_utf8(bytes)?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn native_text() -> Option<str> needs { Native } { filled { mut out => Native.text(mut out) } }
+
+priv fn native_view() -> str needs { Native } {
+    let view = filled { mut out => Native.view(mut out) }
+    view ?? ""
+}
+
+pub layer Desktop.AppKit: Desktop needs { Native } {
+    fn start(menu: str) { Native.start(menu) }
+    fn hotkey(code: u64) -> bool { Native.hotkey(code) }
+    fn wait(deadline: u64) -> Happened {
+        let event = event_of(Native.wait(deadline))
+        Happened { event, at: Native.event_at() }
+    }
+    fn now() -> u64 { Native.now() }
+    fn load(text: str, view: str, editable: bool) { Native.load(text, view, editable) }
+    fn show() { Native.show() }
+    fn hide() { Native.hide() }
+    fn text() -> Option<str> { native_text() }
+    fn view() -> str { native_view() }
+    fn notice(text: str) { Native.notice(text) }
+    fn renew(args: str) { Native.renew(args) }
+    fn tracing() -> bool { Native.tracing() }
+    fn trace(text: str) { Native.trace(text) }
+}

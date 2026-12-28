@@ -1,20 +1,14 @@
-// NSApplication, the hotkey, the menu bar item, and the restart that gives memory back.
+// NSApplication, the event queue that Blood reads, and the global hotkey.
 #import "bridge.h"
 #import <Carbon/Carbon.h>
-#include <crt_externs.h>
-#include <mach-o/dyld.h>
-#include <spawn.h>
 
 #define QUEUE 256
 static struct { uint64_t event, at; } g_queue[QUEUE];
 static size_t g_head, g_count;
 static uint64_t g_event_at;
-static NSStatusItem *g_item;
 static EventHotKeyRef g_key;
 
 uint64_t nt_now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
-uint64_t nt_cpu(void) { return clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID); }
-uint64_t nt_pid(void) { return (uint64_t)getpid(); }
 uint64_t nt_event_at(void) { return g_event_at; }
 
 void nt_push(uint64_t event, uint64_t at) {
@@ -32,11 +26,12 @@ void nt_push(uint64_t event, uint64_t at) {
         timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
 }
 
+// Blocks in the AppKit event loop until there is an event for Blood, or until `deadline` (0 for none).
 uint64_t nt_wait(uint64_t deadline) {
     while (g_count == 0) {
         @autoreleasepool {
             uint64_t now = nt_now();
-            if (deadline && now >= deadline) { g_event_at = now; return NT_TIMEOUT; }
+            if (deadline && now >= deadline) { g_event_at = now; return NT_DEADLINE; }
             NSDate *until = deadline ? [NSDate dateWithTimeIntervalSinceNow:(double)(deadline - now) / 1e9] : NSDate.distantFuture;
             NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
             if (e) { [NSApp sendEvent:e]; [NSApp updateWindows]; }
@@ -49,114 +44,66 @@ uint64_t nt_wait(uint64_t deadline) {
     return event;
 }
 
-@interface NTApp : NSObject <NSApplicationDelegate, NSMenuDelegate>
+@interface NTApp : NSObject <NSApplicationDelegate>
 @end
 @implementation NTApp
-- (void)toggle:(id)sender { nt_push(NT_TOGGLE, nt_now()); }
-- (void)quit:(id)sender { nt_push(NT_QUIT, nt_now()); }
-// Logging out or `osascript -e 'quit app'`: Blood saves first, then the process ends.
+// Logging out, or another app that asks this one to quit: Blood saves first, then the process ends.
 - (void)quitEvent:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply { nt_push(NT_QUIT, nt_now()); }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)any { nt_push(NT_SHOW, nt_now()); return NO; }
-- (void)menuNeedsUpdate:(NSMenu *)menu { [menu itemAtIndex:0].title = nt_showing() ? @"Hide" : @"Show"; }
 @end
-static NTApp *g_app;
-
-// Drawn by hand, so that a rested process loads no fonts and no symbol catalogue.
-static NSImage *icon(void) {
-    NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect r) {
-        [NSColor.blackColor set];
-        NSBezierPath *page = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(2.5, 1.5, 11, 13) xRadius:2 yRadius:2];
-        page.lineWidth = 1.3;
-        [page stroke];
-        for (int i = 0; i < 3; i++) NSRectFill(NSMakeRect(5, 4.5 + 3 * i, i ? 6 : 4, 1.2));
-        return YES;
-    }];
-    image.template = YES;
-    return image;
-}
 
 static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *context) {
     nt_push(NT_TOGGLE, nt_now());
     return noErr;
 }
 
-void nt_start(void) {
+// The Edit menu carries its key equivalents to the text view. `text` is EDIT_MENU of src/keys.blood.
+static void make_menu(NSString *text) {
+    NSMenu *bar = [NSMenu new], *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+        NSArray<NSString *> *parts = [line componentsSeparatedByString:@"\t"];
+        [edit addItemWithTitle:parts[0] action:NSSelectorFromString(parts[1]) keyEquivalent:parts[2]];
+    }
+    [bar addItem:[NSMenuItem new]];
+    [bar addItem:[NSMenuItem new]];
+    bar.itemArray[1].submenu = edit;
+    NSApp.mainMenu = bar;
+}
+
+void nt_start(const uint8_t *menu, size_t len) {
     @autoreleasepool {
-        // Started by `nt_renew`: wait until the process before this one is gone, with its hotkey and its icon.
-        const char *fd = getenv("NT_WAIT_FD");
-        if (fd) {
-            char byte;
-            while (read(atoi(fd), &byte, 1) < 0 && errno == EINTR) {}
-            close(atoi(fd));
-            unsetenv("NT_WAIT_FD");
-        }
+        nt_wait_for_parent();
         [NSApplication sharedApplication];
         NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
-        g_app = [NTApp new];
-        NSApp.delegate = g_app;
+        static NTApp *delegate;
+        delegate = [NTApp new];
+        NSApp.delegate = delegate;
+        make_menu([[NSString alloc] initWithBytes:menu length:len encoding:NSUTF8StringEncoding]);
         [NSApp finishLaunching];
-        [NSAppleEventManager.sharedAppleEventManager setEventHandler:g_app andSelector:@selector(quitEvent:reply:)
+        [NSAppleEventManager.sharedAppleEventManager setEventHandler:delegate andSelector:@selector(quitEvent:reply:)
             forEventClass:kCoreEventClass andEventID:kAEQuitApplication];
         EventTypeSpec kind = {kEventClassKeyboard, kEventHotKeyPressed};
         InstallApplicationEventHandler(pressed, 1, &kind, NULL, NULL);
-        g_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-        g_item.button.image = icon();
-        NSMenu *menu = [NSMenu new];
-        [menu addItemWithTitle:@"Show" action:@selector(toggle:) keyEquivalent:@""].target = g_app;
-        [menu addItemWithTitle:@"Quit" action:@selector(quit:) keyEquivalent:@""].target = g_app;
-        menu.delegate = g_app;
-        g_item.menu = menu;
+        nt_make_status();
+#ifdef NOTALOY_TEST
+        nt_test_start();
+#endif
     }
+}
+
+#ifndef NOTALOY_TEST
+bool nt_tracing(void) { return false; }
+void nt_trace(const uint8_t *text, size_t len) {}
+#endif
+
+void nt_release_hotkey(void) {
+    if (g_key) UnregisterEventHotKey(g_key);
+    g_key = NULL;
 }
 
 // Ctrl+Option and this key. Exclusive, so that a key another app owns is refused instead of shared.
 bool nt_hotkey(uint64_t code) {
-    if (g_key) { UnregisterEventHotKey(g_key); g_key = NULL; }
+    nt_release_hotkey();
     EventHotKeyID name = {'Ntly', 1};
     return RegisterEventHotKey((UInt32)code, controlKey | optionKey, name, GetApplicationEventTarget(), kEventHotKeyExclusive, &g_key) == noErr;
-}
-
-// For the test control: whether macOS shows the menu bar item, and where.
-NSString *nt_item(void) {
-    NSWindow *w = g_item.button.window;
-    return [NSString stringWithFormat:@"shown=%d frame=%@", (w.occlusionState & NSWindowOcclusionStateVisible) != 0, NSStringFromRect(w.frame)];
-}
-
-static uint64_t fill(NSString *text, uint8_t *out, size_t cap) {
-    size_t n = [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
-    if (n && n <= cap) [text getBytes:out maxLength:cap usedLength:NULL encoding:NSUTF8StringEncoding options:0 range:NSMakeRange(0, text.length) remainingRange:NULL];
-    return n;
-}
-
-uint64_t nt_text(uint8_t *out, size_t cap) {
-    @autoreleasepool { return fill(nt_editor.string ?: @"", out, cap); }
-}
-
-// Starts this binary again and ends this process. Comes back only when that failed.
-// A new process rather than `execv`: Bloodcast found that macOS refuses a menu bar item after `execv`.
-// The idea is from its rest mode; the code is not.
-void nt_renew(const uint8_t *args, size_t len) {
-    @autoreleasepool {
-        char path[4096];
-        uint32_t size = sizeof path;
-        if (_NSGetExecutablePath(path, &size) != 0) return;
-        NSArray<NSString *> *list = [[[NSString alloc] initWithBytes:args length:len encoding:NSUTF8StringEncoding] componentsSeparatedByString:@"\n"];
-        char *argv[list.count + 2];
-        argv[0] = path;
-        for (NSUInteger i = 0; i < list.count; i++) argv[i + 1] = (char *)list[i].UTF8String;
-        argv[list.count + 1] = NULL;
-        if (g_key) { UnregisterEventHotKey(g_key); g_key = NULL; }
-        int ends[2];
-        if (pipe(ends) != 0) return;
-        fcntl(ends[1], F_SETFD, FD_CLOEXEC);
-        char fd[16];
-        snprintf(fd, sizeof fd, "%d", ends[0]);
-        setenv("NT_WAIT_FD", fd, 1);
-        pid_t pid;
-        int bad = posix_spawn(&pid, path, NULL, NULL, argv, *_NSGetEnviron());
-        unsetenv("NT_WAIT_FD");
-        if (bad) { close(ends[0]); close(ends[1]); return; }
-        // Closes the pipe, which lets the new process go on.
-        _exit(0);
-    }
 }

@@ -1,0 +1,23 @@
+/// Every key binding of the app, except Esc, which AppKit turns into `cancelOperation:`.
+namespace notaloy
+
+/// The letters that work with Ctrl+Option as the global hotkey, and their virtual key codes. The first one is the
+/// default. The app tries the others in this order when macOS refuses it.
+const HOTKEYS: [(str, u64); 6] = [("N", 45), ("M", 46), ("J", 38), ("K", 40), ("B", 11), ("H", 4)]
+
+/// The Edit menu. A line has the title, the AppKit action and the key for Command. A capital letter needs Shift too.
+pub const EDIT_MENU: str = "Undo\tundo:\tz\nRedo\tredo:\tZ\nCut\tcut:\tx\nCopy\tcopy:\tc\nPaste\tpasteAsPlainText:\tv\nSelect All\tselectAll:\ta"
+
+pub fn default_hotkey() -> str { HOTKEYS[0].0.clone() }
+
+pub fn hotkey_code(letter: str) -> Option<u64> {
+    for key in HOTKEYS { if key.0 == letter { return .Some(key.1) } }
+    .None
+}
+
+/// The wanted letter first, then the others.
+pub fn hotkeys_to_try(wanted: str) -> Vec<str> {
+    let out: Vec<str> = [wanted.clone()]
+    for key in HOTKEYS { if key.0 != wanted { out.push(key.0.clone()) } }
+    out
+}

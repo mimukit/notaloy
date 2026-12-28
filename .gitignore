@@ -1,5 +1,5 @@
 .build/
-Notaloy.app/
+build/
 __pycache__/
 .DS_Store
 *.log

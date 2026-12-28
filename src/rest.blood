@@ -1,0 +1,28 @@
+/// Rest mode. What a window and its text took does not all come back when they are hidden or closed, so after a
+/// while the app starts itself again without a window. The next summon makes a new one.
+namespace notaloy
+
+/// How long the window must be hidden, in seconds.
+pub const REST_AFTER_S: u64 = 60
+
+priv const SECOND: u64 = 1000000000
+
+/// Starts the wait for a rest. It ends when the window shows.
+fn plan_rest(mut s: State) needs { Desktop } {
+    s.rest_at = if s.opts.rest { Desktop.now() + s.opts.rest_after_s * SECOND } else { 0 }
+}
+
+/// Saves and restarts. Stays, with the text in memory, when one of them fails.
+fn rest(mut s: State) needs { Desktop, std.sys.Fs, std.sys.Stdio } {
+    if !save(mut s, "rest") {
+        trace() { "rest_refused reason=save_failed" }
+        plan_rest(mut s)
+        return
+    }
+    s.rest_at = 0
+    let view = Desktop.view()
+    trace() { "rest_begin view=$view" }
+    Desktop.renew(rested_args(s.opts, view))
+    std.sys.Stdio.eprintln("notaloy: could not restart to give memory back")
+    let _ = register_hotkey(mut s.opts)
+}

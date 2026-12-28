@@ -56,18 +56,18 @@ test "addresses open for http and https only" {
 }
 
 test "title and word count" {
-    assert title(units("one\n# Two\n")) == 4 * 4294967296 + 5
-    assert title(units("\none\ntwo")) == 4294967296 + 3
-    assert title(units("```\n# no\n```\n")) == 0
+    assert title_line(units("one\n# Two\n")) == 4 * 4294967296 + 5
+    assert title_line(units("\none\ntwo")) == 4294967296 + 3
+    assert title_line(units("```\n# no\n```\n")) == 0
     assert words(units("## One - two\n\n- [ ] three")) == 3
 }
 
 test "arguments survive a rest" {
-    let o = parse_args(["--notes", "/tmp/a b", "--key", "M", "--rest-after", "3", "--control", "/tmp/c"])?
+    let o = parse_args(["--notes", "/tmp/a b", "--key", "M", "--rest-after", "3"])?
     let args: Vec<str> = []
     for a in rested_args(o, "5,0,1.5").split("\n") { args.push(a.clone()) }
     let r = parse_args(args)?
     assert r.rested && r.rest
-    assert r.notes == "/tmp/a b" && r.key == "M" && r.control == "/tmp/c"
+    assert r.notes == "/tmp/a b" && r.key == "M"
     assert r.rest_after_s == 3 && r.view == "5,0,1.5"
 }

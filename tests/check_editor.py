@@ -3,15 +3,10 @@
 All input is simulated inside the app through --control."""
 import os, random, re, subprocess, sys, time
 import harness
-from harness import ROOT, pid_of, sha, view_of
+from harness import ROOT, pid_of, report, run, sha, view_of
 
 SAMPLE = open(os.path.join(ROOT, "tests", "sample.md"), encoding="utf-8").read()
 BUILD = os.path.join(ROOT, ".build")
-failures = []
-
-def report(name, ok, detail=""):
-    print(("ok    " if ok else "FAIL  ") + name + (f"  ({detail})" if detail else ""), flush=True)
-    if not ok: failures.append(name)
 
 def Note(name, *args, **more): return harness.Note(os.path.join(BUILD, "check-ui", name), "J", *args, **more)
 def u16(s): return len(s.encode("utf-16-le")) // 2
@@ -44,12 +39,12 @@ def unchanged():
     n.quit()
 
 def cycles():
-    """20 cycles, each with an edit at another place and another scroll position."""
+    """20 cycles, each with an edit at another place and another scroll position. The restart gives a new, single process."""
     n = Note("cycles", "--rest-after", "1", text=SAMPLE)
     rnd = random.Random(7)
     want = SAMPLE.encode("utf-16-le")
     lines = [i for i, c in enumerate(SAMPLE) if c == "\n"]
-    good_text = good_view = 0
+    good_text = good_view = good_pid = 0
     shown_before = None
     for i in range(20):
         n.send("hotkey")
@@ -64,10 +59,14 @@ def cycles():
         n.send(f"scroll {rnd.randrange(0, 700)}"); time.sleep(0.1)
         n.send("esc")
         shown_before = view_of(n.wait(" hide "))
-        n.wait("rest_begin", 5); n.wait("ready")
+        old = pid_of(n.wait("rest_begin", 5)); new = pid_of(n.wait("ready"))
+        good_pid += n.pids() == [new] and new != old
         good_text += n.note() == want.decode("utf-16-le").encode()
+    n.send("probe"); p = n.wait("probe ")
+    report("the rested process has no panel and no text view", "panel=0 text_view=0" in p)
     n.send("hotkey"); good_view += view_of(n.wait(" show ")) == shown_before
     report("20 edit, hide, rest and summon cycles keep the text", good_text == 20, f"{good_text}/20")
+    report("20 rests leave one process, with a new PID", good_pid == 20, f"{good_pid}/20")
     report("20 summons restore the cursor, scroll position and frame", good_view == 20, f"{good_view}/20")
     n.quit()
 
@@ -124,8 +123,7 @@ def editing():
         n.send("cmd z"); file_is(SAMPLE, "undo of the paste")
         n.send(f"drag {pos('quick page')} {pos('bold ideas', 6)}"); time.sleep(0.3)
         n.send("type new")
-        file_is(SAMPLE.replace("quick page for **bold ideas", "newideas", 1).replace("newideas", "new" + "deas", 1) if False else
-                SAMPLE[:SAMPLE.index("quick page")] + "new" + SAMPLE[SAMPLE.index("bold ideas") + 6:], "typing over a selection that starts before a hidden mark")
+        file_is(SAMPLE[:SAMPLE.index("quick page")] + "new" + SAMPLE[SAMPLE.index("bold ideas") + 6:], "typing over a selection that starts before a hidden mark")
         n.send("cmd z"); time.sleep(0.1); file_is(SAMPLE, "undo of that")
         n.send("cmd Z"); time.sleep(0.6); n.send("cmd z"); file_is(SAMPLE, "redo, then undo")
         n.send(f"select {pos('**bold ideas', 2)}"); time.sleep(0.1)
@@ -179,7 +177,4 @@ def timing():
         n.quit()
 
 subprocess.check_call(["clang", "-fobjc-arc", os.path.join(ROOT, "tests", "clipboard.m"), "-framework", "AppKit", "-o", os.path.join(BUILD, "clipboard")])
-parts = {f.__name__: f for f in (unchanged, movement, editing, timing, cycles)}
-for name in sys.argv[1:] or parts: parts[name]()
-print(f"{len(failures)} failure(s)")
-sys.exit(bool(failures))
+run((unchanged, movement, editing, timing, cycles), sys.argv[1:])

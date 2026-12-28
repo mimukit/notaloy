@@ -1,7 +1,47 @@
-// Test control, off without `--control FIFO`. Each line of the FIFO is one command. Key events go into
-// this app's own queue only, which needs no Accessibility permission and cannot reach another app.
+// Only in the test build: a trace on stderr, and commands from the FIFO that NOTALOY_CONTROL names, one for each line.
+// Key and mouse events go into this app's own queue, which needs no Accessibility permission and cannot reach another
+// app. Nothing here writes text of the note to the trace.
 #import "bridge.h"
 #import <Carbon/Carbon.h>
+#import <objc/runtime.h>
+
+bool nt_tracing(void) { return true; }
+void nt_trace(const uint8_t *text, size_t len) {
+    fprintf(stderr, "mono_ns=%llu pid=%d cpu_ns=%llu %.*s\n", nt_now(), getpid(), clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID), (int)len, text);
+}
+
+// How long the styling after a key takes, and the whole key with its layout and drawing.
+static NSMutableArray<NSNumber *> *g_style_ns, *g_key_ns;
+
+@interface NTTextView (Timing)
+@end
+@implementation NTTextView (Timing)
+- (void)timedKeyDown:(NSEvent *)e {
+    uint64_t start = nt_now();
+    [self timedKeyDown:e];
+    [self displayIfNeeded];
+    [g_key_ns addObject:@(nt_now() - start)];
+}
+- (void)timedStyleChanges {
+    uint64_t start = nt_now();
+    NSUInteger before = nt_restyles;
+    [self timedStyleChanges];
+    if (nt_restyles > before) [g_style_ns addObject:@(nt_now() - start)];
+}
+@end
+
+// Puts the timed methods around the real ones.
+static void start_timing(void) {
+    if (!g_key_ns) {
+        // NTTextView has no keyDown: of its own.
+        Method key = class_getInstanceMethod(NSTextView.class, @selector(keyDown:));
+        class_addMethod(NTTextView.class, @selector(keyDown:), method_getImplementation(key), method_getTypeEncoding(key));
+        method_exchangeImplementations(class_getInstanceMethod(NTTextView.class, @selector(keyDown:)), class_getInstanceMethod(NTTextView.class, @selector(timedKeyDown:)));
+        method_exchangeImplementations(class_getInstanceMethod(NTTextView.class, @selector(styleChanges)), class_getInstanceMethod(NTTextView.class, @selector(timedStyleChanges)));
+    }
+    g_style_ns = [NSMutableArray new];
+    g_key_ns = [NSMutableArray new];
+}
 
 static const char *KEYS = "asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.\t `";
 static const char *SHIFTED = "ASDFHGZXCV\0BQWERYT!@#$^%+(&_*)}OU{IP\0LJ\"K:|<?NM>\t ~";
@@ -29,10 +69,10 @@ static void probe(void) {
         usingBlock:^(NSFont *font, NSRange r, BOOL *stop) {
             if (fonts.length < 400) [fonts appendFormat:@" %lu+%lu:%@/%.0f", r.location, r.length, font.fontName, font.pointSize];
         }];
-    fprintf(stderr, "probe pid=%d panel=%d text_view=%d key=%d selected=%lu+%lu scroll=%.1f active=%lu+%lu length=%lu marked=%d restyles=%llu restyled=%lu+%lu undo=%d windows=%lu item=[%s] fonts=%s\n",
+    fprintf(stderr, "probe pid=%d panel=%d text_view=%d key=%d selected=%lu+%lu scroll=%.1f active=%lu+%lu length=%lu marked=%d restyles=%llu restyled=%lu+%lu undo=%d windows=%lu fonts=%s\n",
         getpid(), nt_panel != nil, nt_editor != nil, nt_panel.keyWindow, nt_editor.selectedRange.location, nt_editor.selectedRange.length,
         nt_editor.enclosingScrollView.contentView.bounds.origin.y, ((NTLayout *)nt_editor.layoutManager).active.location, ((NTLayout *)nt_editor.layoutManager).active.length, nt_editor.string.length, nt_editor.hasMarkedText,
-        nt_restyles, nt_restyled.location, nt_restyled.length, nt_editor.undoManager.canUndo, NSApp.windows.count, nt_item().UTF8String, fonts.UTF8String);
+        nt_restyles, nt_restyled.location, nt_restyled.length, nt_editor.undoManager.canUndo, NSApp.windows.count, fonts.UTF8String);
 }
 
 // A point just inside the left edge of a character, from the cursor positions of its line. The rectangle of a glyph is
@@ -76,7 +116,7 @@ static void hits(void) {
         NSUInteger at = [nt_editor characterIndexForInsertionAtPoint:[nt_editor convertPoint:point_of(c) fromView:nil]];
         if (at == c) continue;
         wrong++;
-        fprintf(stderr, "hits %lu goes to %lu \"%s\"\n", c, at, [text substringWithRange:NSMakeRange(MIN(at, c), MAX(at, c) - MIN(at, c) + 1)].UTF8String);
+        fprintf(stderr, "hits %lu goes to %lu\n", c, at);
     }
     fprintf(stderr, "hits done n=%lu wrong=%lu\n", n, wrong);
 }
@@ -175,7 +215,7 @@ static void jumps(void) {
         NSRect before = box();
         nt_editor.selectedRange = NSMakeRange(at, 0);
         NSRect after = box();
-        if (fabs(NSHeight(after) - NSHeight(before)) > 0.5) { tall++; fprintf(stderr, "jump height %+.0f \"%s\"\n", NSHeight(after) - NSHeight(before), [text substringWithRange:NSMakeRange(at, MIN(para.length, 40))].UTF8String); }
+        if (fabs(NSHeight(after) - NSHeight(before)) > 0.5) { tall++; fprintf(stderr, "jump height %+.0f at %lu\n", NSHeight(after) - NSHeight(before), at); }
         if (fabs(NSMinY(after) - NSMinY(before)) > 0.5) y_moved++;
         if (fabs(clip.bounds.origin.y - y) > 0.5) { scrolled++; fprintf(stderr, "jump scroll %+.1f at %lu\n", clip.bounds.origin.y - y, at); }
         at = NSMaxRange(para);
@@ -235,11 +275,9 @@ static void run(NSString *line) {
     } else if ([name isEqual:@"compare"]) {
         compare();
     } else if ([name isEqual:@"timing"]) {
-        nt_report([rest stringByAppendingString:@"/style"], nt_style_ns);
-        nt_report([rest stringByAppendingString:@"/keystroke"], nt_key_ns);
-        nt_style_ns = [NSMutableArray new];
-        nt_key_ns = [NSMutableArray new];
-        nt_timing = true;
+        nt_report([rest stringByAppendingString:@"/style"], g_style_ns);
+        nt_report([rest stringByAppendingString:@"/keystroke"], g_key_ns);
+        start_timing();
     } else if ([name isEqual:@"jumps"]) {
         jumps();
     } else if ([name isEqual:@"hover"]) {
@@ -265,16 +303,12 @@ static void run(NSString *line) {
     }
 }
 
-bool nt_control(const uint8_t *path, size_t len) {
+static void read_commands(const char *name) {
     static dispatch_source_t source;
     static NSMutableData *pending;
-    char name[1024];
-    if (len >= sizeof name) return false;
-    memcpy(name, path, len);
-    name[len] = 0;
     // Read and write, so that the FIFO never reports an end when a writer closes it.
     int fd = open(name, O_RDWR | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) return false;
+    if (fd < 0) { fprintf(stderr, "control: cannot open the FIFO\n"); return; }
     pending = [NSMutableData new];
     source = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0, dispatch_get_main_queue());
     dispatch_source_set_event_handler(source, ^{
@@ -291,5 +325,14 @@ bool nt_control(const uint8_t *path, size_t len) {
         [pending replaceBytesInRange:NSMakeRange(0, used) withBytes:NULL length:0];
     });
     dispatch_resume(source);
-    return true;
+}
+
+void nt_test_start(void) {
+    // The test build must never open the real notes.
+    if (![NSProcessInfo.processInfo.arguments containsObject:@"--notes"]) {
+        fprintf(stderr, "the test build needs --notes\n");
+        exit(3);
+    }
+    const char *fifo = getenv("NOTALOY_CONTROL");
+    if (fifo) read_commands(fifo);
 }
