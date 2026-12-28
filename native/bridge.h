@@ -21,12 +21,13 @@ extern uint64_t nt_address(const uint16_t *text, size_t len, uint64_t at);
 extern uint64_t nt_title(const uint16_t *text, size_t len, uint16_t *out, size_t cap);
 extern uint64_t nt_words(const uint16_t *text, size_t len);
 
-// ---- app.m: the event queue and the hotkey
+// ---- app.m: the event queue, the hotkey and the Edit menu
 
 // Adds an event for Blood and wakes `nt_wait`. `at` is when it happened, from `nt_now`.
 void nt_push(uint64_t event, uint64_t at);
 uint64_t nt_now(void); // monotonic ns
 void nt_release_hotkey(void);
+void nt_make_menu(void);
 
 // ---- restart.m
 

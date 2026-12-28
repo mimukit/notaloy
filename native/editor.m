@@ -292,6 +292,7 @@ static void make_editor(void) {
     nt_editor.automaticSpellingCorrectionEnabled = NO;
     g_scroll.documentView = nt_editor;
     nt_make_window(g_scroll, nt_editor);
+    nt_make_menu();
     g_storage.delegate = delegate;
     nt_editor.delegate = delegate;
 }

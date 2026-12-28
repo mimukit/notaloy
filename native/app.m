@@ -57,10 +57,14 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *context)
     return noErr;
 }
 
-// The Edit menu carries its key equivalents to the text view. `text` is EDIT_MENU of src/keys.blood.
-static void make_menu(NSString *text) {
+// EDIT_MENU of src/keys.blood.
+static NSString *g_menu;
+
+// The Edit menu carries its key equivalents to the text view. Made with the window and not at the start, because it
+// takes more than 1 MB, which a resting app must not keep.
+void nt_make_menu(void) {
     NSMenu *bar = [NSMenu new], *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
-    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+    for (NSString *line in [g_menu componentsSeparatedByString:@"\n"]) {
         NSArray<NSString *> *parts = [line componentsSeparatedByString:@"\t"];
         [edit addItemWithTitle:parts[0] action:NSSelectorFromString(parts[1]) keyEquivalent:parts[2]];
     }
@@ -78,7 +82,7 @@ void nt_start(const uint8_t *menu, size_t len) {
         static NTApp *delegate;
         delegate = [NTApp new];
         NSApp.delegate = delegate;
-        make_menu([[NSString alloc] initWithBytes:menu length:len encoding:NSUTF8StringEncoding]);
+        g_menu = [[NSString alloc] initWithBytes:menu length:len encoding:NSUTF8StringEncoding];
         [NSApp finishLaunching];
         [NSAppleEventManager.sharedAppleEventManager setEventHandler:delegate andSelector:@selector(quitEvent:reply:)
             forEventClass:kCoreEventClass andEventID:kAEQuitApplication];
