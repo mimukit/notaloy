@@ -1,0 +1,27 @@
+namespace notaloy
+
+test "arguments survive a rest" {
+    let o = parse_args(["--notes", "/tmp/a b", "--key", "M", "--rest-after", "3"])?
+    let args: Vec<str> = []
+    for a in rested_args(o, "5,0,1.5").split("\n") { args.push(a.clone()) }
+    let r = parse_args(args)?
+    assert r.rested && r.rest
+    assert r.notes == "/tmp/a b" && r.key == "M"
+    assert r.rest_after_s == 3 && r.view == "5,0,1.5"
+}
+
+test "wrong arguments are refused" {
+    for wrong in ["--key", "--key|Q", "--what|x", "--rest-after|soon", "--notes|/a\nb"] {
+        let args: Vec<str> = []
+        for a in wrong.split("|") { args.push(a.clone()) }
+        let refused = try { let _ = parse_args(args)?; false } catch { std.Malformed { .. } | std.Overflow { .. } => true }
+        assert refused
+    }
+}
+
+test "the default hotkey is N, and the others follow" {
+    let args: Vec<str> = []
+    assert parse_args(args)?.key == default_hotkey() && default_hotkey() == "N"
+    assert hotkeys_to_try("J").len() == 6
+    assert hotkeys_to_try("J")[0] == "J" && hotkeys_to_try("J")[1] == "N"
+}

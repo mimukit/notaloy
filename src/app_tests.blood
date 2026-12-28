@@ -1,0 +1,187 @@
+namespace notaloy
+
+/// What the fake desktop holds. `calls` has one word for each call that changes something.
+priv struct Screen { text: Option<str> = .Some(""), notice: str = "", calls: str = "", renewed: str = "", now: u64 = 0, editable: bool = false }
+
+priv service Fake {
+    fn type_text(text: Option<str>)
+    fn set_now(ns: u64)
+    fn calls() -> str
+    fn noticed() -> str
+    fn renewed() -> str
+    fn screen_text() -> Option<str>
+    fn editable() -> bool
+}
+
+priv fn change(s: std.sync.Shared<std.sync.Mutex<Screen>>, call: str) {
+    std.sync.Shared.with_mutex<Screen, ()>(s, |mut x: Screen| { x.calls.push(call); x.calls.push(" ") })
+}
+
+/// A desktop without AppKit. `renew` comes back, as it does when a restart fails.
+priv layer FakeDesktop: Desktop, Fake {
+    let s: std.sync.Shared<std.sync.Mutex<Screen>> = std.sync.Shared.new_mutex<Screen>(Screen {})
+    fn start(menu: str) { change(s, "start") }
+    fn hotkey(code: u64) -> bool { change(s, "hotkey"); true }
+    fn wait(deadline: u64) -> Happened { Happened { event: .Quit, at: 0 } }
+    fn now() -> u64 { std.sync.Shared.with_mutex<Screen, u64>(s, |mut x: Screen| { x.now }) }
+    fn load(text: str, view: str, editable: bool) {
+        std.sync.Shared.with_mutex<Screen, ()>(s, |mut x: Screen| { x.text = .Some(text.clone()); x.editable = editable; x.calls.push("load ") })
+    }
+    fn show() { change(s, "show") }
+    fn hide() { change(s, "hide") }
+    fn text() -> Option<str> { std.sync.Shared.with_mutex<Screen, Option<str>>(s, |mut x: Screen| { x.text.clone() }) }
+    fn view() -> str { "3,0,12.0,1,2,560,400" }
+    fn notice(text: str) { std.sync.Shared.with_mutex<Screen, ()>(s, |mut x: Screen| { x.notice = text.clone() }) }
+    fn renew(args: str) { std.sync.Shared.with_mutex<Screen, ()>(s, |mut x: Screen| { x.renewed = args.clone(); x.calls.push("renew ") }) }
+    fn tracing() -> bool { false }
+    fn trace(text: str) {}
+    fn type_text(text: Option<str>) { std.sync.Shared.with_mutex<Screen, ()>(s, |mut x: Screen| { x.text = text.clone() }) }
+    fn set_now(ns: u64) { std.sync.Shared.with_mutex<Screen, ()>(s, |mut x: Screen| { x.now = ns }) }
+    fn calls() -> str { std.sync.Shared.with_mutex<Screen, str>(s, |mut x: Screen| { let c = x.calls.clone(); x.calls = ""; c }) }
+    fn noticed() -> str { std.sync.Shared.with_mutex<Screen, str>(s, |mut x: Screen| { x.notice.clone() }) }
+    fn renewed() -> str { std.sync.Shared.with_mutex<Screen, str>(s, |mut x: Screen| { x.renewed.clone() }) }
+    fn screen_text() -> Option<str> { std.sync.Shared.with_mutex<Screen, Option<str>>(s, |mut x: Screen| { x.text.clone() }) }
+    fn editable() -> bool { std.sync.Shared.with_mutex<Screen, bool>(s, |mut x: Screen| { x.editable }) }
+}
+
+priv const S: u64 = 1000000000
+
+priv fn fresh(folder: str) -> State { State { opts: Options { notes: folder.clone() }, note: Note.in_folder(folder) } }
+
+/// The event happens at `at`, and the clock stands there too.
+priv fn event(mut s: State, event: Event, ns: u64) -> bool needs { Desktop, Fake, std.sys.Fs, std.sys.Stdio } {
+    Fake.set_now(ns)
+    handle(mut s, Happened { event, at: ns })
+}
+
+priv fn typed(mut s: State, text: str, ns: u64) needs { Desktop, Fake, std.sys.Fs, std.sys.Stdio } {
+    Fake.type_text(.Some(text.clone()))
+    assert event(mut s, .Edited, ns)
+}
+
+test "a save comes half a second after the last edit" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, FakeDesktop } {
+        let s = fresh("/notes")
+        assert event(mut s, .Toggle, S)
+        typed(mut s, "a", 2 * S)
+        typed(mut s, "ab", 2 * S + 400000000)
+        assert deadline(s) == 2 * S + 900000000
+        assert event(mut s, .Deadline, 2 * S + 899999999)
+        assert s.note.read() == Option.Some("")
+        assert event(mut s, .Deadline, 2 * S + 900000000)
+        assert s.note.read() == Option.Some("ab")
+        assert deadline(s) == 0 && !s.dirty
+    }
+}
+
+test "hiding saves at once and rests 60 seconds later" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, FakeDesktop } {
+        let s = fresh("/notes")
+        assert event(mut s, .Toggle, S)
+        typed(mut s, "আমি 🙂\r\n", 2 * S)
+        assert event(mut s, .Hide, 2 * S + 1)
+        assert s.note.read() == Option.Some("আমি 🙂\r\n")
+        assert deadline(s) == 62 * S + 1
+        assert event(mut s, .Deadline, 62 * S)
+        assert Fake.renewed() == ""
+        assert event(mut s, .Deadline, 62 * S + 1)
+        let args: Vec<str> = []
+        for a in Fake.renewed().split("\n") { args.push(a.clone()) }
+        let next = parse_args(args)?
+        assert next.rested && next.notes == "/notes" && next.view == "3,0,12.0,1,2,560,400"
+    }
+}
+
+test "showing the window stops the rest" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, FakeDesktop } {
+        let s = fresh("/notes")
+        assert event(mut s, .Toggle, S)
+        assert event(mut s, .Toggle, 2 * S)
+        assert deadline(s) == 62 * S
+        assert event(mut s, .Show, 50 * S)
+        assert deadline(s) == 0
+        assert event(mut s, .Deadline, 200 * S)
+        assert Fake.calls() == "load show hide show "
+    }
+}
+
+test "nothing rests before the first window or with --no-rest" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, FakeDesktop } {
+        let s = fresh("/notes")
+        assert deadline(s) == 0
+        s.opts.rest = false
+        assert event(mut s, .Toggle, S)
+        assert event(mut s, .Hide, 2 * S)
+        assert deadline(s) == 0
+    }
+}
+
+test "a failed save keeps the text, stops the rest and tells the user" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, FakeDesktop } {
+        // A file is where the folder should be.
+        std.sys.write_text("/notes", "x")?
+        let s = fresh("/notes")
+        s.loaded = true
+        s.visible = true
+        typed(mut s, "secret words", S)
+        assert event(mut s, .Hide, 2 * S)
+        assert s.dirty && Fake.noticed() == NOT_SAVED
+        assert event(mut s, .Deadline, 62 * S)
+        assert Fake.renewed() == "" && s.dirty
+        assert deadline(s) == 122 * S
+        assert !std.sys.Stdio.CaptureControl.stderr_text()?.contains("secret")
+        // The folder works again.
+        std.sys.Fs.remove("/notes")?
+        assert event(mut s, .Deadline, 122 * S)
+        assert s.note.read() == Option.Some("secret words")
+        assert Fake.noticed() == "" && Fake.renewed() != ""
+    }
+}
+
+test "text that is not valid Unicode is never saved as an empty file" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, FakeDesktop } {
+        let s = fresh("/notes")
+        s.note.write("before")?
+        assert event(mut s, .Toggle, S)
+        Fake.type_text(.None)
+        assert event(mut s, .Edited, 2 * S)
+        assert event(mut s, .Hide, 3 * S)
+        assert s.note.read() == Option.Some("before")
+        assert s.dirty && Fake.noticed() == NOT_SAVED
+    }
+}
+
+test "quitting saves first, and does not quit when that fails" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, FakeDesktop } {
+        let s = fresh("/notes")
+        assert event(mut s, .Toggle, S)
+        typed(mut s, "last", 2 * S)
+        assert !event(mut s, .Quit, 2 * S)
+        assert s.note.read() == Option.Some("last")
+    }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, FakeDesktop } {
+        std.sys.write_text("/notes", "x")?
+        let s = fresh("/notes")
+        s.loaded = true
+        typed(mut s, "last", 2 * S)
+        assert event(mut s, .Quit, 3 * S)
+        assert s.visible && s.dirty
+    }
+}
+
+test "a note that cannot be read opens empty and locked, and is not replaced" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, FakeDesktop } {
+        std.sys.Fs.make_dir_all("/notes")?
+        let bytes: Vec<u8> = [255, 254]
+        std.sys.Fs.write("/notes/scratch.md", bytes)?
+        let s = fresh("/notes")
+        assert event(mut s, .Toggle, S)
+        assert !Fake.editable() && Fake.noticed().starts_with("Cannot read scratch.md.")
+        assert event(mut s, .Hide, 2 * S)
+        assert std.sys.Fs.read("/notes/scratch.md")? == bytes
+        // Repaired by someone else.
+        s.note.write("fine")?
+        assert event(mut s, .Toggle, 3 * S)
+        assert Fake.editable() && Fake.noticed() == "" && Fake.screen_text() == Option.Some("fine")
+    }
+}

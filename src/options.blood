@@ -4,7 +4,8 @@ namespace notaloy
 pub struct Options {
     /// The notes folder. `""` means `~/Notes`.
     notes: str = ""
-    key: str = "N"
+    /// The hotkey letter. `parse_args` puts in the default.
+    key: str = ""
     rest: bool = true
     rest_after_s: u64 = REST_AFTER_S
 
@@ -34,6 +35,7 @@ pub fn parse_args(args: Vec<str>) -> Options fails { std.Malformed, std.Overflow
         else if name == "--rest-after" { o.rest_after_s = std.num.parse_u64(value)? }
         else { fail std.Malformed { at: i - 2 } }
     }
+    if o.key.len() == 0 { o.key = default_hotkey() }
     if hotkey_code(o.key) is .None { fail std.Malformed { at: 0 } }
     o
 }

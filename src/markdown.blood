@@ -267,7 +267,7 @@ fn title(text: [u16], mut out: [u16]) -> u64 {
         let line = text[start..start + found % 4294967296]
         let flags = Vec.filled<u16>(line.len(), 0)
         let _ = paragraph(line, false, mut flags)
-        for i in 0..line.len() {
+        for i in 0..body_end(line) {
             if n == out.len() { break }
             if flags[i] & (MARK | LEAD | GAP | BULLET | BOX) == 0 { out[n] = line[i]; n += 1 }
         }
