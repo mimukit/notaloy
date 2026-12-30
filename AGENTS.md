@@ -49,3 +49,11 @@ The app must stay at or below 15 MB physical footprint after 5 minutes hidden, w
 - Tests never use `~/Notes`. They pass `--notes` with a folder below `.build/`.
 - A save goes to a temporary file and then a rename. When it fails, keep the text, stop the rest and tell the user.
 - Until conflict copies exist, the app overwrites a change that another program makes to the open note.
+
+## Docs artifact naming
+
+- An artifact under `docs/<type>/` (a plan, a QA plan, a review, research) is named `NNNN-<type>-<slug>-YYYY-MM-DD.md`.
+- `NNNN` is a four-digit serial, per directory, assigned in creation order and never reused. To get it, take the highest serial in that directory across this worktree, every other worktree that `git worktree list` names, and `origin/<default branch>` (`git ls-tree --name-only origin/<base> <dir>` after `git fetch origin <base>`), and add one. Scan all three, because parallel worktrees otherwise take the same serial. Skip a source that fails, such as no remote, and without git list the directory only. An empty directory starts at `0001`.
+- `YYYY-MM-DD` is the creation date. The whole name stays fixed after edits.
+- An ADR uses its decision number as the serial: `docs/adr/NNNN-adr-<slug>-YYYY-MM-DD.md`.
+- Reader-facing pages (`docs/wiki/`, how-to guides, runbooks) stay unnumbered.
