@@ -139,6 +139,7 @@ export class Tab {
       if (!storeWorks) throw new Error("full");
     };
     const locks: Locks = {
+      busy: (name) => owners.has(name),
       take: (name) =>
         step(1, () => {
           if (owners.has(name)) return null;
@@ -167,7 +168,11 @@ export class Tab {
       },
       locks,
       server: {
-        write: (write, hurry) => this.#send(write, hurry),
+        write: (write, hurry) => {
+          const owner = owners.get(`note:${write.id}`);
+          if (hurry && owner && owner !== this && browser.tabs.includes(owner)) browser.problems.push("a hidden page sent while another tab did");
+          return this.#send(write, hurry);
+        },
         read: async (id) => {
           this.reading.add(id);
           await sleep(20);

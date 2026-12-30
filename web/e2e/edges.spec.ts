@@ -69,6 +69,25 @@ for (const [length, theirs] of [["shorter", "x"], ["longer", "a much longer text
   });
 }
 
+test("a text from another device never cuts an emoji or a Bangla letter at the cursor", async ({ page, device }) => {
+  const title = newTitle();
+  const { id } = await device.create(`# ${title}\n😀 call Anna tomorrow`);
+  await openAt(page, id);
+  for (const theirs of ["😁 done", "😂 কি খবর", "😂 কী হলো"]) {
+    // Into the part that the other device replaces
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
+    await device.save(await device.read(id), `# ${title}\n${theirs}`);
+    await comeBack(page);
+    await expect(last(page)).toHaveText(theirs);
+    await page.keyboard.type("new");
+    await page.clock.runFor(2100);
+    await expect(state(page)).toHaveText("Saved");
+    const text = await device.text(id);
+    expect(text.replace("new", "")).toBe(`# ${title}\n${theirs}`);
+    expect(text).not.toMatch(/new\p{M}/u);
+  }
+});
+
 test("a late answer never puts an old text over a saved one", async ({ page, device }) => {
   const title = newTitle();
   const { id } = await device.create(`# ${title}\none`);

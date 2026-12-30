@@ -560,3 +560,20 @@ test("one tab alone never makes a copy or a second note", async () => {
     expect(browser.server.notes.size).toBeLessThanOrEqual(made);
   }
 }, LONG);
+
+test("a hidden page waits while another tab sends the same note", async () => {
+  const { draft, tab, id } = await openNote();
+  const second = browser.tab();
+  const found = await Promise.all([second.outbox.read(id), pass(100)]).then(([note]) => note);
+  if ("error" in found) throw new Error(found.error);
+  const theirs = second.outbox.open(found);
+  draft.edit("first tab");
+  theirs.edit("second tab");
+  await pass(20);
+  void theirs.send();
+  await pass(20);
+  tab.outbox.hide();
+  await pass(3000);
+  expect(texts().sort()).toEqual(["first tab", "second tab"]);
+  expect(browser.problems).toEqual([]);
+});

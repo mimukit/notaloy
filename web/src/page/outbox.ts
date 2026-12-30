@@ -38,6 +38,8 @@ export interface Store {
 export interface Locks {
   /** Gives a function that opens the lock again, or null when somebody has it. */
   take(name: string): Promise<(() => void) | null>;
+  /** True when a tab works under this lock. The answer comes at once, for a page that is about to end. */
+  busy(name: string): boolean;
   /** Waits for the lock, but not for ever. */
   during<T>(name: string, work: () => Promise<T>): Promise<T>;
 }
@@ -520,7 +522,8 @@ export class Outbox {
     if (!write.id) return go();
     // The saves of one note go one after the other over all tabs, and a tab that wants to read it waits too.
     const name = `note:${write.id}`;
-    if (!hurry) return locks.during(name, go);
+    // A hidden page has no time to wait. When another tab sends this note, the store has the text, and it goes out later.
+    if (!hurry || locks.busy(name)) return locks.during(name, go);
     const answer = go();
     void locks.during(name, () => answer);
     return answer;

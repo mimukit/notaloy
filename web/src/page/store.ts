@@ -47,7 +47,28 @@ export function openStore(): Store {
   };
 }
 
+/** Which locks are in use. Web Locks do not say it at once, and localStorage does. It holds names with IDs, and times. */
+const inUse = {
+  set(name: string, on: boolean): void {
+    try {
+      if (on) localStorage.setItem(name, String(Date.now()));
+      else localStorage.removeItem(name);
+    } catch {
+      // Then a hidden page does not wait for another tab.
+    }
+  },
+  get(name: string): boolean {
+    try {
+      // A tab that crashed leaves its mark behind.
+      return Date.now() - Number(localStorage.getItem(name)) < LOCK_LIMIT;
+    } catch {
+      return false;
+    }
+  },
+};
+
 export const tabLocks: Locks = {
+  busy: (name) => inUse.get(name),
   take: (name) =>
     new Promise((resolve, reject) => {
       navigator.locks
@@ -61,7 +82,8 @@ export const tabLocks: Locks = {
     let started = false;
     const start = () => {
       started = true;
-      return work();
+      inUse.set(name, true);
+      return work().finally(() => inUse.set(name, false));
     };
     try {
       return await navigator.locks.request(name, { signal: AbortSignal.timeout(LOCK_LIMIT) }, start);

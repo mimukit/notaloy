@@ -27,6 +27,9 @@ export async function loadMarkdown(): Promise<Markdown> {
   return new Markdown(await WebAssembly.compileStreaming(fetch("/markdown.wasm")));
 }
 
+/** The second half of an emoji, a vowel sign or a joiner: a cursor never stands before one. */
+const goesOn = (unit = "") => /^[\p{M}\p{Join_Control}\uDC00-\uDFFF]$/u.test(unit);
+
 /** The one place where two documents differ. A smaller change leaves the cursor and the page alone. */
 function difference(before: Text, after: Text): ChangeSpec {
   const [old, now] = [before.toString(), after.toString()];
@@ -37,6 +40,11 @@ function difference(before: Text, after: Text): ChangeSpec {
   while (to > from && end > from && old[to - 1] === now[end - 1]) {
     to--;
     end--;
+  }
+  while (from > 0 && (goesOn(old[from]) || goesOn(now[from]))) from--;
+  while (goesOn(old[to])) {
+    to++;
+    end++;
   }
   return { from, to, insert: after.slice(from, end) };
 }
