@@ -1,0 +1,140 @@
+/// The state of the app, and what each event does to it.
+namespace notaloy
+
+priv const SAVE_AFTER_NS: u64 = 500000000
+
+const NOT_SAVED: str = "Not saved. Notaloy tries again when you type or hide the window."
+
+struct State {
+    opts: Options
+    note: Note
+    visible: bool = false
+    /// Whether the text view has the note.
+    loaded: bool = false
+    /// Whether the text view has changes that are not in the file.
+    dirty: bool = false
+    /// Whether the user sees a notice.
+    noticed: bool = false
+    /// When to save and when to rest, in monotonic ns. 0 for never.
+    save_at: u64 = 0
+    rest_at: u64 = 0
+    /// When the user asked for the window that is not on the screen yet.
+    asked_at: u64 = 0
+}
+
+/// Writes a line in the test build only. The text is not even made in the release build.
+fn trace(text: () -> str from { text }) needs { Desktop } {
+    if Desktop.tracing() { Desktop.trace(text()) }
+}
+
+fn notice(mut s: State, text: str) needs { Desktop } {
+    if text.len() == 0 && !s.noticed { return }
+    s.noticed = text.len() > 0
+    Desktop.notice(text)
+}
+
+/// Registers the wanted hotkey, or the next one that macOS accepts.
+fn register_hotkey(mut o: Options) -> bool needs { Desktop, std.sys.Stdio } {
+    for letter in hotkeys_to_try(o.key) {
+        if Desktop.hotkey(hotkey_code(letter) ?? 0) {
+            o.key = letter.clone()
+            trace() { "hotkey_registered key=ctrl+option+$letter" }
+            return true
+        }
+        std.sys.Stdio.eprintln("notaloy: macOS refused the hotkey Ctrl+Option+$letter")
+        trace() { "hotkey_refused key=ctrl+option+$letter" }
+    }
+    false
+}
+
+/// Writes the note when it has changes. After a failure the text view keeps them, and the user sees a notice.
+fn save(mut s: State, why: str) -> bool needs { Desktop, std.sys.Fs, std.sys.Stdio } {
+    s.save_at = 0
+    if !s.dirty { return true }
+    let reason = "the text is not valid Unicode"
+    if Desktop.text() is .Some(text) {
+        try {
+            s.note.write(text)?
+            s.dirty = false
+            notice(mut s, "")
+            trace() { "saved why=$why bytes=${text.len()}" }
+            return true
+        } catch {
+            std.sys.IoError { kind, .. } => { reason = "$kind" }
+        }
+    }
+    std.sys.Stdio.eprintln("notaloy: could not save the note: $reason")
+    trace() { "save_failed why=$why" }
+    notice(mut s, NOT_SAVED)
+    false
+}
+
+fn show(mut s: State, asked_at: u64) needs { Desktop, std.sys.Fs, std.sys.Stdio } {
+    if !s.loaded {
+        if s.note.read() is .Some(text) {
+            Desktop.load(text, s.opts.view, true)
+            s.loaded = true
+            notice(mut s, "")
+            trace() { "window_created bytes=${text.len()}" }
+        } else {
+            // An empty view that takes no text, so nothing can replace the file. The next summon tries again.
+            std.sys.Stdio.eprintln("notaloy: could not read the note")
+            trace() { "load_failed" }
+            Desktop.load("", "", false)
+            notice(mut s, "Cannot read $NOTE_NAME. The file is not changed.")
+        }
+    }
+    s.visible = true
+    s.rest_at = 0
+    s.asked_at = asked_at
+    Desktop.show()
+    trace() { "show ordered_us=${(Desktop.now() - asked_at) / 1000} view=${Desktop.view()}" }
+}
+
+fn hide(mut s: State) needs { Desktop, std.sys.Fs, std.sys.Stdio } {
+    Desktop.hide()
+    s.visible = false
+    trace() { "hide view=${Desktop.view()}" }
+    let _ = save(mut s, "hide")
+    plan_rest(mut s)
+}
+
+/// The next time at which something must happen, or 0.
+fn deadline(s: State) -> u64 {
+    if s.save_at == 0 { return s.rest_at }
+    if s.rest_at == 0 { return s.save_at }
+    std.num.min(s.save_at, s.rest_at)
+}
+
+/// Handles one event, then what is due. Returns false when the app must end.
+fn handle(mut s: State, h: Happened) -> bool needs { Desktop, std.sys.Fs, std.sys.Stdio } {
+    match h.event {
+        .Toggle => {
+            trace() { "summon visible=${s.visible}" }
+            if s.visible { hide(mut s) } else { show(mut s, h.at) }
+        }
+        .Show => if !s.visible { show(mut s, h.at) }
+        .Hide => if s.visible { hide(mut s) }
+        .Edited => {
+            s.dirty = true
+            s.save_at = h.at + SAVE_AFTER_NS
+        }
+        .Visible => {
+            if s.asked_at > 0 { trace() { "visible latency_us=${(h.at - s.asked_at) / 1000}" } }
+            s.asked_at = 0
+        }
+        .Quit => {
+            if save(mut s, "quit") {
+                trace() { "quit" }
+                return false
+            }
+            // Ending now would lose the text.
+            if !s.visible { show(mut s, h.at) }
+        }
+        .Deadline => {}
+    }
+    let now = Desktop.now()
+    if s.save_at > 0 && now >= s.save_at { let _ = save(mut s, "edit") }
+    if s.rest_at > 0 && now >= s.rest_at { rest(mut s) }
+    true
+}

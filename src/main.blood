@@ -1,0 +1,30 @@
+/// Notaloy, a quick-note app that gives its memory back while it is hidden.
+namespace notaloy
+
+pub fn main() -> u8 {
+    provide { Native, Desktop.AppKit, std.sys.Host } { run() }
+}
+
+fn run() -> u8 needs { Desktop, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let opts = try { parse_args(std.os.args())? } catch {
+        std.Malformed { .. } | std.Overflow { .. } => {
+            std.sys.Stdio.eprintln(USAGE)
+            return 2
+        }
+    }
+    if opts.notes.len() == 0 {
+        let .Some(home) = std.sys.Env.var("HOME") else {
+            std.sys.Stdio.eprintln("notaloy: HOME is not set, and there is no --notes folder")
+            return 2
+        }
+        opts.notes = std.path.join(home, "Notes")
+    }
+    let note = Note.in_folder(opts.notes)
+    let s = State { opts: move opts, note: move note }
+    Desktop.start(EDIT_MENU)
+    trace() { "start rested=${s.opts.rested} rest=${s.opts.rest}" }
+    if !register_hotkey(mut s.opts) { notice(mut s, "No hotkey is free. Use the menu bar icon.") }
+    trace() { "ready" }
+    while handle(mut s, Desktop.wait(deadline(s))) {}
+    0
+}

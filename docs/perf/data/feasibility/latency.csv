@@ -1,0 +1,84 @@
+mode,run,kind,hotkey_to_visible_us,hotkey_to_ordered_front_us
+rest,1,first show,379669,352492
+no-rest,1,first show,116319,96582
+rest,2,first show,137234,111439
+no-rest,2,first show,133797,111078
+rest,3,first show,122345,101515
+no-rest,3,first show,130033,111233
+rest,1,after 5 min hidden,358933,312788
+rest,1,warm,37967,8032
+rest,1,warm,42696,7306
+rest,1,warm,36839,9984
+rest,1,warm,35738,8043
+rest,1,warm,37931,8206
+rest,1,warm,40932,7990
+rest,1,warm,37798,7918
+rest,1,warm,38175,7906
+rest,1,warm,37442,11145
+rest,1,warm,32169,7556
+no-rest,1,after 5 min hidden,40933,13520
+no-rest,1,warm,34596,7252
+no-rest,1,warm,26985,4266
+no-rest,1,warm,30184,10325
+no-rest,1,warm,32556,8911
+no-rest,1,warm,36922,11588
+no-rest,1,warm,34628,6780
+no-rest,1,warm,38207,7194
+no-rest,1,warm,39845,7213
+no-rest,1,warm,35599,6920
+no-rest,1,warm,32802,7612
+rest,2,after 5 min hidden,116470,100331
+rest,2,warm,43412,7552
+rest,2,warm,31149,7169
+rest,2,warm,35199,7248
+rest,2,warm,31369,7013
+rest,2,warm,33931,7248
+rest,2,warm,34740,6629
+rest,2,warm,39776,13494
+rest,2,warm,32334,6527
+rest,2,warm,36096,7882
+rest,2,warm,40690,14059
+no-rest,2,after 5 min hidden,48377,14402
+no-rest,2,warm,43227,12980
+no-rest,2,warm,32581,5591
+no-rest,2,warm,27574,7467
+no-rest,2,warm,35080,6964
+no-rest,2,warm,33857,10065
+no-rest,2,warm,29537,7107
+no-rest,2,warm,37328,8108
+no-rest,2,warm,40892,7665
+no-rest,2,warm,29475,7307
+no-rest,2,warm,31868,7617
+rest,3,after 5 min hidden,133513,113864
+rest,3,warm,35776,7739
+rest,3,warm,35839,7794
+rest,3,warm,35212,8323
+rest,3,warm,33574,7066
+rest,3,warm,35848,7547
+rest,3,warm,41165,10642
+rest,3,warm,28541,8697
+rest,3,warm,31962,7006
+rest,3,warm,30609,6640
+rest,3,warm,30526,7287
+no-rest,3,after 5 min hidden,42941,18316
+no-rest,3,warm,35280,7506
+no-rest,3,warm,29697,6542
+no-rest,3,warm,30171,7466
+no-rest,3,warm,33036,7084
+no-rest,3,warm,37432,10740
+no-rest,3,warm,29219,5175
+no-rest,3,warm,38907,9468
+no-rest,3,warm,39490,10438
+no-rest,3,warm,39101,11004
+no-rest,3,warm,37760,10482
+rest,0,first show,349432,301350
+rest,0,after rest,144232,116964
+rest,0,after rest,148184,118256
+rest,0,after rest,138044,109187
+rest,0,after rest,143219,116849
+rest,0,after rest,140953,116969
+rest,0,after rest,146016,117801
+rest,0,after rest,142105,115058
+rest,0,after rest,142434,117762
+rest,0,after rest,136960,119761
+rest,0,after rest,141280,112817

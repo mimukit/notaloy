@@ -1,0 +1,15 @@
+Package {
+    name: "notaloy"
+    version: "0.1.0"
+    src: "src"
+    entry: "notaloy.main"
+    toolchain: "0.0.25"
+    ffi: .Some { value: Ffi {
+        symbols: ["nt_*"]
+        macos: Link {
+            c_sources: ["native/app.m", "native/status.m", "native/restart.m", "native/window.m", "native/editor.m", "native/layout.m", "native/theme.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AppKit", "Carbon", "QuartzCore"]
+        }
+    } }
+}

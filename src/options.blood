@@ -1,0 +1,46 @@
+/// The command line. People and tests use the first group, and the app itself the second one.
+namespace notaloy
+
+pub struct Options {
+    /// The notes folder. `""` means `~/Notes`.
+    notes: str = ""
+    /// The hotkey letter. `parse_args` puts in the default.
+    key: str = ""
+    rest: bool = true
+    rest_after_s: u64 = REST_AFTER_S
+
+    /// Whether this process comes from a restart, and what `Desktop.view` said before it.
+    rested: bool = false
+    view: str = ""
+}
+
+pub const USAGE: str = "usage: Notaloy [--notes DIR] [--key N|M|J|K|B|H] [--no-rest] [--rest-after SECONDS]"
+
+pub fn parse_args(args: Vec<str>) -> Options fails { std.Malformed, std.Overflow } {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        let name = args[i].clone()
+        i += 1
+        if name == "--no-rest" { o.rest = false; continue }
+        if name == "--rested" { o.rested = true; continue }
+        if i == args.len() { fail std.Malformed { at: i } }
+        let value = args[i].clone()
+        i += 1
+        // `rested_args` writes one argument for each line.
+        if value.contains("\n") { fail std.Malformed { at: i - 1 } }
+        if name == "--notes" { o.notes = move value }
+        else if name == "--key" { o.key = move value }
+        else if name == "--view" { o.view = move value }
+        else if name == "--rest-after" { o.rest_after_s = std.num.parse_u64(value)? }
+        else { fail std.Malformed { at: i - 2 } }
+    }
+    if o.key.len() == 0 { o.key = default_hotkey() }
+    if hotkey_code(o.key) is .None { fail std.Malformed { at: 0 } }
+    o
+}
+
+/// The arguments of the process that takes over, one for each line.
+pub fn rested_args(o: Options, view: str) -> str {
+    "--rested\n--notes\n${o.notes}\n--key\n${o.key}\n--rest-after\n${o.rest_after_s}\n--view\n$view"
+}

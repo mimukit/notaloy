@@ -1,0 +1,113 @@
+namespace notaloy
+
+/// UTF-16, as AppKit has it.
+priv fn units(line: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for c in line.chars() {
+        if c < 65536 { out.push(c.to_u16()); continue }
+        out.push((0xD800 + (c - 65536) / 1024).to_u16())
+        out.push((0xDC00 + (c - 65536) % 1024).to_u16())
+    }
+    out
+}
+
+/// One letter for each character: `.` plain, `m` mark, `b` bold, `i` italic, `x` both, `c` code, `l` link, `d` done,
+/// `_` leading space, `g` gap, `*` bullet, `[` box.
+priv fn shape(line: str, in_code: bool) -> str {
+    let text = units(line)
+    let flags = Vec.filled<u16>(text.len(), 0)
+    let kind = paragraph(text, in_code, mut flags)
+    let out = "$kind "
+    for f in flags {
+        out.push(if f == 0 { "." } else if f & MARK > 0 { "m" } else if f == BOLD { "b" } else if f == ITALIC { "i" }
+            else if f == BOLD | ITALIC { "x" } else if f & CODE > 0 { "c" } else if f & LINK > 0 { "l" } else if f & DONE > 0 { "d" }
+            else if f == LEAD { "_" } else if f == GAP { "g" } else if f == BULLET { "*" } else { "[" })
+    }
+    out
+}
+
+test "headings and inline marks" {
+    assert shape("# Hi\n", false) == "1 mm..."
+    assert shape("#Hi", false) == "0 ..."
+    assert shape("a **b** c", false) == "0 ..mmbmm.."
+    assert shape("*a* _b_", false) == "0 mim.mim"
+    assert shape("***a***", false) == "0 mmmxmmm"
+    assert shape("a_b_c 2 * 3 * 4", false) == "0 ..............."
+    assert shape("**open", false) == "0 ......"
+    assert shape("****", false) == "0 ...."
+    assert shape("`a**b**`", false) == "0 mccccccm"
+    assert shape("[a](http://b)", false) == "0 mlmmmmmmmmmmm"
+}
+
+test "blocks" {
+    assert shape("- a", false) == "7 *g."
+    assert shape("  - a", false) == "263 __*g."
+    assert shape("12. a", false) == "7 ...g."
+    assert shape("- [ ] a", false) == "8 mm[mmg."
+    assert shape("- [x] a", false) == "9 mm[mmgd"
+    assert shape("- [ ]", false) == "7 *g..."
+    assert shape("> a", false) == "10 mg."
+    assert shape("```c", false) == "12 mmmm"
+    assert shape("```", true) == "13 mmm"
+    assert shape("# a **b**", true) == "11 ........."
+}
+
+test "addresses open for http and https only" {
+    let hit = address(units("go [a](https://b.c) x"), 4)
+    assert hit == 7 * 4294967296 + 11
+    assert address(units("[a](file:///etc)"), 1) == 0
+    assert address(units("[a](javascript:x)"), 1) == 0
+    assert address(units("[a](http://b) c"), 14) == 0
+}
+
+test "title and word count" {
+    assert title_line(units("one\n# Two\n")) == 4 * 4294967296 + 5
+    assert title_line(units("\none\ntwo")) == 4294967296 + 3
+    assert title_line(units("```\n# no\n```\n")) == 0
+    assert words(units("## One - two\n\n- [ ] three")) == 3
+}
+
+test "offsets count UTF-16 units" {
+    // Bangla has one unit for each code point, and an emoji has two.
+    assert shape("জ্ঞ **ক্ষ** a", false) == "0 ....mmbbbmm.."
+    assert shape("🙂 **🙂** a", false) == "0 ...mmbbmm.."
+    assert shape("# আমি *🙂*", false) == "1 mm....miim"
+    assert shape("- [x] জ্ঞ", false) == "9 mm[mmgddd"
+    assert address(units("🙂 [ক](https://b.c)"), 5) == 7 * 4294967296 + 11
+}
+
+test "line breaks are not part of a paragraph" {
+    assert shape("**a**\r\n", false) == "0 mmbmm.."
+    assert shape("- [x] a\r\n", false) == "9 mm[mmgd.."
+    assert shape("```\r\n", false) == "12 mmm.."
+    assert shape("```\r\n", true) == "13 mmm.."
+    assert shape("", false) == "0 "
+    assert shape("\r\n", false) == "0 .."
+    assert title_line(units("```\r\n# no\r\n```\r\n# yes\r\n")) == 16 * 4294967296 + 6
+}
+
+priv fn title_of(text: str, room: u64) -> str {
+    let out = Vec.filled<u16>(room, 0)
+    let n = title(units(text), mut out)
+    let back = ""
+    for c in 0..n { back.push(if out[c] < 128 { std.text.from_utf8([out[c].to_u8()]) ?? "?" } else { "~" }) }
+    back
+}
+
+test "the title has no marks" {
+    assert title_of("# A **bold** `x` [link](http://b)\n", 99) == "A bold x link"
+    assert title_of("# Windows\r\nline\r\n", 99) == "Windows"
+    assert title_of("- [ ] task\n", 99) == "task"
+    assert title_of("", 99) == "New note"
+    assert title_of("\n\n", 99) == "New note"
+    assert title_of("# আমি", 99) == "~~~"
+    // It ends before an emoji that does not fit.
+    assert title_of("# abc🙂", 4) == "abc"
+    assert title_of("# abc🙂", 5) == "abc~~"
+}
+
+test "words in any script" {
+    assert words(units("আমি বাংলায় লিখি")) == 3
+    assert words(units("a\r\nb 🙂")) == 3
+    assert words(units("")) == 0
+}

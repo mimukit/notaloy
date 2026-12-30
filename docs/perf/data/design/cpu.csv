@@ -1,0 +1,13 @@
+mode,run,state,cpu_ms_while_hidden
+no-rest,1,5 hidden 5 min,50.761708
+no-rest,1,7 hidden 5 min after 10 cycles,22.0315
+no-rest,2,5 hidden 5 min,33.026916
+no-rest,2,7 hidden 5 min after 10 cycles,22.608833
+no-rest,3,5 hidden 5 min,51.210083
+no-rest,3,7 hidden 5 min after 10 cycles,20.233583
+rest,1,5 hidden 5 min,209.492708
+rest,1,7 hidden 5 min after 10 cycles,136.593708
+rest,2,5 hidden 5 min,99.294541
+rest,2,7 hidden 5 min after 10 cycles,95.298375
+rest,3,5 hidden 5 min,118.104958
+rest,3,7 hidden 5 min after 10 cycles,97.977958

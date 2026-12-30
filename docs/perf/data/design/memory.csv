@@ -1,0 +1,43 @@
+mode,run,state,footprint_bytes,rss_bytes,child_processes
+no-rest,1,"1 launched, never shown",9978624,40321024,0
+no-rest,1,2 window open,34702320,100794368,0
+no-rest,1,3 after 200 characters,40059888,101679104,0
+no-rest,1,4 hidden 30 s,35455984,24428544,0
+no-rest,1,5 hidden 5 min,35390448,24772608,0
+no-rest,1,6 shown again,39289840,35504128,0
+no-rest,1,7 hidden 5 min after 10 cycles,35537904,32178176,0
+no-rest,2,"1 launched, never shown",9995008,26329088,0
+no-rest,2,2 window open,34948056,90570752,0
+no-rest,2,3 after 200 characters,40158168,54231040,0
+no-rest,2,4 hidden 30 s,35767256,24936448,0
+no-rest,2,5 hidden 5 min,35668952,25706496,0
+no-rest,2,6 shown again,39240664,35848192,0
+no-rest,2,7 hidden 5 min after 10 cycles,35505112,33734656,0
+no-rest,3,"1 launched, never shown",10060544,21807104,0
+no-rest,3,2 window open,34718704,86179840,0
+no-rest,3,3 after 200 characters,40616944,90505216,0
+no-rest,3,4 hidden 30 s,35931120,30638080,0
+no-rest,3,5 hidden 5 min,35963888,30064640,0
+no-rest,3,6 shown again,39486448,40943616,0
+no-rest,3,7 hidden 5 min after 10 cycles,35701744,39305216,0
+rest,1,"1 launched, never shown",9929496,41631744,0
+rest,1,2 window open,34735136,99794944,0
+rest,1,3 after 200 characters,40322080,104218624,0
+rest,1,4 hidden 30 s,35619872,34078720,0
+rest,1,5 hidden 5 min,9831192,35373056,0
+rest,1,6 shown again,37372960,97370112,0
+rest,1,7 hidden 5 min after 10 cycles,9814784,39043072,0
+rest,2,"1 launched, never shown",9995008,40419328,0
+rest,2,2 window open,34980824,104693760,0
+rest,2,3 after 200 characters,44712920,91504640,0
+rest,2,4 hidden 30 s,35701720,23609344,0
+rest,2,5 hidden 5 min,9880320,30244864,0
+rest,2,6 shown again,37159944,97468416,0
+rest,2,7 hidden 5 min after 10 cycles,9863936,36962304,0
+rest,3,"1 launched, never shown",10027776,22347776,0
+rest,3,2 window open,35308552,89063424,0
+rest,3,3 after 200 characters,40961056,92831744,0
+rest,3,4 hidden 30 s,36275208,30507008,0
+rest,3,5 hidden 5 min,9847552,29966336,0
+rest,3,6 shown again,37241864,97599488,0
+rest,3,7 hidden 5 min after 10 cycles,9798400,36356096,0

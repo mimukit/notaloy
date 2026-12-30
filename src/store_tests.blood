@@ -1,0 +1,62 @@
+namespace notaloy
+
+/// A file system where the last step of an atomic save fails.
+priv layer std.sys.Fs.NoRename: std.sys.Fs needs { std.sys.Fs } {
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        fail std.sys.IoError { kind: .Denied, path: "/notes/scratch.md" }
+    }
+    ..
+}
+
+const MIXED: str = "# আমার নোট\r\nক্ষ, জ্ঞ, স্ত্র 🙂 👨‍👩‍👧\r\n\r\nlast line without a break"
+
+test "a note comes back byte for byte" {
+    provide { std.sys.MemFs } {
+        let n = Note.in_folder("/notes")
+        for text in ["", "\n", "one\n", MIXED] {
+            n.write(text)?
+            assert std.sys.Fs.read_text("/notes/scratch.md")? == text
+            assert n.read() == Option.Some(text.clone())
+        }
+    }
+}
+
+test "a missing note is empty, and reading does not make a file" {
+    provide { std.sys.MemFs } {
+        assert Note.in_folder("/notes").read() == Option.Some("")
+        assert !std.sys.Fs.exists("/notes")?
+    }
+}
+
+test "a note that is not text is refused and not changed" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/notes")?
+        let bytes: Vec<u8> = [255, 254, 0, 104]
+        std.sys.Fs.write("/notes/scratch.md", bytes)?
+        assert Note.in_folder("/notes").read() is .None
+        assert std.sys.Fs.read("/notes/scratch.md")? == bytes
+    }
+}
+
+test "a save touches no other file and leaves no temporary file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/notes")?
+        std.sys.write_text("/notes/other.md", "mine")?
+        let n = Note.in_folder("/notes")
+        n.write("one")?
+        n.write("two")?
+        assert std.sys.Fs.list("/notes")?.len() == 2
+        assert std.sys.Fs.read_text("/notes/other.md")? == "mine"
+    }
+}
+
+test "a save that fails at the rename keeps the old file and cleans up" {
+    provide { std.sys.MemFs } {
+        let n = Note.in_folder("/notes")
+        n.write("old")?
+        let failed = provide { std.sys.Fs.NoRename } { try { n.write("new")?; false } catch { std.sys.IoError { .. } => true } }
+        assert failed
+        assert n.read() == Option.Some("old")
+        assert std.sys.Fs.list("/notes")?.len() == 1
+    }
+}
