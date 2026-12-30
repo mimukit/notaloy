@@ -1,5 +1,5 @@
 import { history, historyKeymap, insertNewline, standardKeymap } from "@codemirror/commands";
-import { EditorState } from "@codemirror/state";
+import { type ChangeSpec, Compartment, EditorState, type Text, Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { Markdown } from "../shared/markdown.ts";
 import { documentOf, textOf } from "./line-endings.ts";
@@ -19,7 +19,7 @@ export interface Editor {
   readonly view: EditorView;
   /** The note, with its own line breaks. */
   text(): string;
-  /** Puts another text in the editor, without a way to undo it. The cursor stays near its place. */
+  /** Puts another text in the editor, without a way to undo it and without `onChange`. The cursor stays in its place. */
   load(text: string): void;
 }
 
@@ -27,12 +27,29 @@ export async function loadMarkdown(): Promise<Markdown> {
   return new Markdown(await WebAssembly.compileStreaming(fetch("/markdown.wasm")));
 }
 
+/** The one place where two documents differ. A smaller change leaves the cursor and the page alone. */
+function difference(before: Text, after: Text): ChangeSpec {
+  const [old, now] = [before.toString(), after.toString()];
+  let from = 0;
+  let to = old.length;
+  let end = now.length;
+  while (from < to && from < end && old[from] === now[from]) from++;
+  while (to > from && end > from && old[to - 1] === now[end - 1]) {
+    to--;
+    end--;
+  }
+  return { from, to, insert: after.slice(from, end) };
+}
+
 export function createEditor({ parent, markdown, text, readOnly = false, onChange }: EditorOptions): Editor {
   const nonce = document.querySelector<HTMLMetaElement>("meta[name=style-nonce]")?.content ?? "";
+  const undo = new Compartment();
+  const { doc, extension } = documentOf(text);
   const extensions = [
     // As in the Mac app, a new line starts at the margin.
     keymap.of([{ key: "Enter", run: insertNewline, shift: insertNewline }, ...standardKeymap, ...historyKeymap]),
-    history(),
+    undo.of(history()),
+    extension,
     marks(markdown),
     EditorView.lineWrapping,
     // The header and the line with the state cover the top of the page.
@@ -42,14 +59,10 @@ export function createEditor({ parent, markdown, text, readOnly = false, onChang
     EditorState.readOnly.of(readOnly),
     EditorView.editable.of(!readOnly),
     EditorView.updateListener.of((update) => {
-      if (update.docChanged) onChange?.();
+      if (update.docChanged && !update.transactions.some((tr) => tr.annotation(Transaction.remote))) onChange?.();
     }),
   ];
-  const stateOf = (note: string, cursor: number) => {
-    const { doc, extension } = documentOf(note);
-    return EditorState.create({ doc, selection: { anchor: Math.min(cursor, doc.length) }, extensions: [extension, extensions] });
-  };
-  const view = new EditorView({ parent, state: stateOf(text, 0) });
+  const view = new EditorView({ parent, state: EditorState.create({ doc, extensions }) });
   // In Chrome on Android, CodeMirror waits one frame with Enter and drops it when another key comes first. That wait is
   // for browsers without EditContext, where the input method works on the page. This listener runs before that code.
   view.dom.addEventListener(
@@ -67,6 +80,13 @@ export function createEditor({ parent, markdown, text, readOnly = false, onChang
   return {
     view,
     text: () => textOf(view.state),
-    load: (note) => view.setState(stateOf(note, view.state.selection.main.head)),
+    load(note) {
+      // Not `setState`: it does not tell the input method of Chrome on Android, and the next keys would be lost.
+      const { doc, effect } = documentOf(note);
+      const changes = difference(view.state.doc, doc);
+      // Without its extension, the history forgets the undo steps of the old text.
+      view.dispatch({ changes, effects: [effect, undo.reconfigure([])], annotations: Transaction.remote.of(true) });
+      view.dispatch({ effects: undo.reconfigure(history()) });
+    },
   };
 }

@@ -27,7 +27,10 @@ export function openStore(): Store {
         transaction.oncomplete = () => resolve();
         transaction.onabort = () => reject(transaction.error);
       });
-      const [result] = await Promise.all([done(work(transaction.objectStore(TABLE))), finished]);
+      const answer = done(work(transaction.objectStore(TABLE)));
+      // Without this, the browser first asks this page whether more follows, and a page that ends does not answer.
+      transaction.commit();
+      const [result] = await Promise.all([answer, finished]);
       return result;
     } catch (error) {
       // The browser may have closed the connection. The next call opens a new one.
@@ -65,6 +68,24 @@ export const tabLocks: Locks = {
     } catch (error) {
       if (started) throw error;
       return start();
+    }
+  },
+};
+
+/** Which note a new one became, for the browser's Back. It holds only IDs, and it ends with the tab. */
+export const became = {
+  get(key: string): string | null {
+    try {
+      return sessionStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, id: string): void {
+    try {
+      sessionStorage.setItem(key, id);
+    } catch {
+      // Then Back opens an empty note, and this one is in the list.
     }
   },
 };

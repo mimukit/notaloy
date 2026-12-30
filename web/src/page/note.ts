@@ -8,12 +8,12 @@ const KEPT = "The text is kept in this browser.";
 const STATES: Record<"saved" | "sending" | Trouble, string> = {
   saved: "Saved",
   sending: "Sending…",
-  offline: `Not sent. ${KEPT}`,
-  failed: `Not sent. ${KEPT}`,
+  offline: "Not sent. ",
+  failed: "Not sent. ",
   "signed-out": "Not sent. ",
   "too-large": "Not sent. This note is larger than 1 MB.",
   "not-unicode": "Not sent. The text has a broken character.",
-  refused: `Not sent. The server refused it. ${KEPT}`,
+  refused: "Not sent. The server refused it. ",
 };
 
 /** The editor with what is above it: the conflict and the state of the save. */
@@ -46,6 +46,7 @@ export class NoteScreen {
     this.close();
     this.draft = draft;
     draft.open = true;
+    draft.busy = () => editor.view.compositionStarted;
     const editor = createEditor({
       parent: byId("text"),
       markdown: this.markdown,
@@ -62,6 +63,7 @@ export class NoteScreen {
     const { draft } = this;
     if (!draft) return;
     this.draft = null;
+    draft.busy = () => false;
     this.#editor?.view.destroy();
     this.#editor = null;
     if (draft.unsent) void draft.send();
@@ -72,10 +74,9 @@ export class NoteScreen {
     this.#editor?.view.focus();
   }
 
-  /** Shows a newer text of the server, but only when there is no unsent text here. */
-  follow(note: { version: number; text: string }): void {
-    const same = this.draft?.text === note.text;
-    if (this.draft?.follow(note) && !same) this.#editor?.load(note.text);
+  /** The draft has a newer text of the server. */
+  reload(): void {
+    if (this.draft) this.#editor?.load(this.draft.text);
   }
 
   title(): string {
@@ -95,19 +96,21 @@ export class NoteScreen {
           : []),
       );
     }
-    const { broken } = draft;
+    const { broken, kept } = draft;
     const state = draft.id === null && !draft.unsent ? "new" : draft.state;
-    if (state + broken === this.#shown) return;
-    this.#shown = state + broken;
+    const shown = [state, broken, kept].join();
+    if (shown === this.#shown) return;
+    this.#shown = shown;
     const text = broken ? "Not sent, and not kept in this browser. Leave the page open. " : state === "new" ? "" : STATES[state];
     const bad = broken || !["new", "saved", "sending"].includes(state);
     const element = byId("state");
     element.toggleAttribute("data-bad", bad);
     element.replaceChildren(text);
+    if (["offline", "failed", "refused"].includes(state) && kept) element.append(KEPT);
     if (state === "signed-out") {
       // Only this page has a text that the browser cannot keep, so the login gets a tab of its own.
       const place = broken ? { target: "_blank", rel: "noopener noreferrer" } : {};
-      element.append(make("a", { href: SIGN_IN, ...place }, "Sign in again"), broken ? "" : `. ${KEPT}`);
+      element.append(make("a", { href: SIGN_IN, ...place }, "Sign in again"), kept ? `. ${KEPT}` : "");
     }
     // A screen reader hears only of a problem and of its end, and not of every save.
     if (bad) byId("alarm").textContent = element.textContent;

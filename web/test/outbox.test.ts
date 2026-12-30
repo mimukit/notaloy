@@ -1,15 +1,21 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MAX_NOTE } from "../src/shared/api";
-import { Browser, type Weather } from "./browser";
+import type { Draft } from "../src/page/outbox";
+import { Browser, type Tab, type Weather } from "./browser";
 
 let browser: Browser;
 beforeEach(() => {
   vi.useFakeTimers({ now: Date.UTC(2035, 0, 5) });
   browser = new Browser();
 });
-afterEach(() => void vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  expect(browser.problems).toEqual([]);
+});
 
 const pass = (time: number) => vi.advanceTimersByTimeAsync(time);
+/** On a busy machine the stories take some seconds. */
+const LONG = 60_000;
 const texts = () => [...browser.server.notes.values()].map((note) => note.text);
 const sent = () => browser.server.arrived.map((write) => write.text);
 
@@ -207,6 +213,185 @@ test("a newer text of the server never replaces unsent text", async () => {
   expect([draft.text, draft.base, draft.unsent]).toEqual(["theirs", 99, false]);
 });
 
+test.each(["in time", "in a hidden page", "after the limit of the lock"])("a late read changes nothing after a save %s", async (how) => {
+  const { draft, tab, id } = await openNote();
+  if (how === "after the limit of the lock") browser.freeze(`note:${id}`);
+  browser.readTime = () => 20_000;
+  const reading = tab.outbox.follow(id);
+  await pass(6000);
+  draft.edit("mine");
+  if (how === "in a hidden page") tab.outbox.hide();
+  await pass(10_000);
+  const { base } = draft;
+  expect([draft.state, texts()]).toEqual(["saved", ["mine"]]);
+  await Promise.all([reading, pass(60_000)]);
+  expect([draft.text, draft.base, draft.state]).toEqual(["mine", base, "saved"]);
+  draft.edit("mine, longer");
+  await pass(10_000);
+  expect([texts(), browser.server.conflicts]).toEqual([["mine, longer"], 0]);
+});
+
+test("a note that opens during a save opens with the saved text", async () => {
+  const { draft, id } = await openNote();
+  const second = browser.tab();
+  browser.readTime = () => 5000;
+  const reading = second.outbox.read(id);
+  await pass(100);
+  draft.edit("newer");
+  const [found] = await Promise.all([reading, pass(20_000)]);
+  expect(found).toMatchObject({ text: "newer", version: draft.base });
+});
+
+test("after an emergency restore a read ends, and gives the older note", async () => {
+  const { draft, tab, id } = await openNote();
+  const { version } = browser.server.notes.get(id)!;
+  draft.edit("newer");
+  await pass(2200);
+  Object.assign(browser.server.notes.get(id)!, { version, text: "start" });
+  const [found] = await Promise.all([tab.outbox.read(id), pass(1000)]);
+  expect(found).toMatchObject({ text: "start", version });
+  // The open page does not go back. Its next change becomes a copy, so both texts stay.
+  await Promise.all([tab.outbox.follow(id), pass(1000)]);
+  draft.edit("newest");
+  await pass(3000);
+  expect(texts()).toEqual(["start", "newest"]);
+});
+
+test("a newer text that comes during typing shows after the save, and an older one never", async () => {
+  const { draft, id, tab } = await openNote();
+  draft.edit("mine");
+  await pass(2045);
+  // The save is done on the server, and its answer is on the way.
+  const { version } = browser.server.notes.get(id)!;
+  browser.server.write({ save: "other", id, base: version, text: "theirs" });
+  tab.outbox.heard(id, { version: version + 1, text: "theirs" });
+  tab.outbox.heard(id, { version, text: "mine" });
+  expect([draft.text, draft.unsent]).toEqual(["mine", true]);
+  await pass(100);
+  expect([draft.text, draft.base, draft.unsent]).toEqual(["theirs", version + 1, false]);
+  // It also shows when the user takes a change back.
+  draft.edit("theirs!");
+  tab.outbox.heard(id, { version: version + 2, text: "again" });
+  draft.edit("theirs");
+  expect(draft.text).toBe("theirs");
+  await pass(2100);
+  expect([draft.text, browser.server.arrived.length]).toEqual(["again", 2]);
+});
+
+test("a newer text waits for the end of a composition", async () => {
+  const { draft, id, tab } = await openNote();
+  let composing = true;
+  draft.busy = () => composing;
+  tab.outbox.heard(id, { version: 99, text: "theirs" });
+  await pass(10_000);
+  expect([draft.text, draft.base < 99]).toEqual(["start", true]);
+  composing = false;
+  await pass(2000);
+  expect([draft.text, draft.base]).toEqual(["theirs", 99]);
+});
+
+test("many calls of `follow` ask once at a time, and once more at the end", async () => {
+  const { draft, id, tab } = await openNote();
+  const read = vi.spyOn(browser.server, "read");
+  const calls = Array.from({ length: 50 }, () => tab.outbox.follow(id));
+  await pass(40);
+  browser.server.write({ save: "other", id, base: draft.base, text: "theirs" });
+  calls.push(tab.outbox.follow(id));
+  await Promise.all([...calls, pass(1000)]);
+  expect([read.mock.calls.length, draft.text]).toEqual([2, "theirs"]);
+  await Promise.all([tab.outbox.follow(id), pass(1000)]);
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+test("a tab without unsent text goes on from the save of another tab", async () => {
+  const { draft, id } = await openNote();
+  const second = browser.tab();
+  const other = second.outbox.open({ id, version: draft.base, text: "start" });
+  draft.edit("one");
+  await pass(2100);
+  expect([other.text, other.base]).toEqual(["one", draft.base]);
+  other.edit("one two");
+  await pass(2100);
+  expect([draft.text, texts(), browser.server.conflicts]).toEqual(["one two", ["one two"], 0]);
+});
+
+test("a text that another tab left goes into the open note of this tab", async () => {
+  const { draft, tab, id } = await openNote();
+  const second = browser.tab();
+  const other = second.outbox.open({ id, version: draft.base, text: "start" });
+  browser.weather = () => "offline";
+  draft.edit("left behind");
+  await pass(3000);
+  browser.crash(tab);
+  browser.weather = () => "good";
+  await Promise.all([second.outbox.adopt(), pass(200)]);
+  expect([other.text, texts(), browser.server.conflicts]).toEqual(["left behind", ["left behind"], 0]);
+});
+
+test.each([0, 5, 30, 200, 1000, 1900])("a reload %i ms after the last key makes no second note and no copy", async (wait) => {
+  for (const known of [false, true]) {
+    browser = new Browser();
+    const { tab, draft, id } = known ? await openNote("a") : { ...(await openNote("a")), id: null };
+    const typing = known ? draft : tab.outbox.open(null);
+    await pass(100);
+    for (const text of ["a", "ab", "abc"]) {
+      typing.edit(text);
+      await pass(1);
+    }
+    typing.edit("abcd");
+    await pass(wait);
+    tab.outbox.hide();
+    // Without this, the request leaves and the store never hears of it. Only the last key itself needs more.
+    if (!wait) await pass(0);
+    browser.crash(tab);
+    const next = browser.tab();
+    await Promise.all([next.outbox.adopt(), pass(10_000)]);
+    expect([texts(), browser.server.conflicts, browser.kept.size]).toEqual([id ? ["abcd"] : ["a", "abcd"], 0, 0]);
+  }
+});
+
+test("a repeated request gets an old answer, so the page asks for newer texts", async () => {
+  const { draft, id } = await openNote();
+  browser.weather = () => "answer lost";
+  draft.edit("mine");
+  await pass(2100);
+  browser.server.write({ save: "other", id, base: browser.server.notes.get(id)!.version, text: "theirs" });
+  browser.weather = () => "good";
+  await pass(10_000);
+  expect([draft.text, draft.state, texts()]).toEqual(["theirs", "saved", ["theirs"]]);
+});
+
+test("a store that never answers stops neither the page nor a save, and is said", async () => {
+  const { draft, tab } = await openNote();
+  browser.storeHangs = true;
+  browser.weather = () => "offline";
+  let adopted: boolean | null = null;
+  void tab.outbox.adopt().then((done) => (adopted = done));
+  await pass(3100);
+  expect(adopted).toBe(false);
+  draft.edit("one");
+  await pass(500);
+  expect([draft.kept, tab.outbox.unsafe]).toEqual([false, true]);
+  await pass(1000);
+  expect([draft.kept, draft.broken]).toEqual([false, true]);
+  browser.weather = () => "good";
+  await pass(20_000);
+  expect([texts(), draft.state]).toEqual([["one"], "saved"]);
+});
+
+test("a text counts as kept only when the store took it", async () => {
+  const { draft } = await openNote();
+  browser.weather = () => "offline";
+  draft.edit("one");
+  expect([draft.kept, draft.broken]).toEqual([false, false]);
+  await pass(10);
+  expect([draft.kept, draft.broken]).toEqual([true, false]);
+  browser.storeWorks = false;
+  draft.edit("two");
+  await pass(10);
+  expect([draft.kept, draft.broken]).toEqual([false, true]);
+});
+
 /** Numbers that look random and are the same in each run. */
 function random(seed: number) {
   return () => {
@@ -217,7 +402,10 @@ function random(seed: number) {
   };
 }
 
-/** Types, crashes, reloads, switches notes and loses requests, and then checks that the server has each last text. */
+/**
+ * Types, crashes, reloads, switches notes, reads late and loses requests, and then checks that the server has each last
+ * text. All the time, a note that counts as saved must show the text that the server has for its version.
+ */
 async function story(seed: number, { tabs, others }: { tabs: number; others: boolean }) {
   browser = new Browser();
   const next = random(seed);
@@ -225,44 +413,92 @@ async function story(seed: number, { tabs, others }: { tabs: number; others: boo
   const bad: Weather[] = ["offline", "answer lost", "signed-out", "failed"];
   let rough = 0;
   browser.weather = () => (next() < rough ? pick(bad) : "good");
+  browser.readTime = () => pick([1, 40, 300, 3000, 15_000]);
   /** The last text of each draft, by its key, which stays the same in the next tab. */
   const expected = new Map<string, string>();
   const other = new Set<string>();
   let made = 0;
   let count = 0;
 
-  const enter = (tab = pick(browser.tabs)) => {
-    for (const draft of tab.outbox.drafts.values()) if (draft.open) draft.close();
+  /** The drafts that had unsent text at the same time as another draft of their note. Only they may become a copy. */
+  const crossed = new Set<string>();
+  browser.onCopy = (key) => !others && !crossed.has(key) && browser.problems.push(`${seed}: a copy of a text that crossed no other`);
+  const type = (tab: Tab, draft: Draft) => {
+    if (draft.id === null && draft.text === "") made++;
+    // The answer to a repeated request is old. Until the tab has asked again, it can miss the text of the other tab.
+    if (!draft.unsent && !tab.reading.has(draft.id!)) crossed.delete(draft.key);
+    draft.edit(`text ${++count} of ${seed}`);
+    expected.set(draft.key, draft.text);
+    // What a closed tab left is unsent too.
+    const unsent = [...browser.tabs.flatMap((tab) => tab.outbox.unsent()), ...browser.kept.values()];
+    const keys = new Set(unsent.filter(({ id }) => id !== null && id === draft.id).map(({ key }) => key));
+    if (keys.size > 1) for (const key of keys) crossed.add(key);
+  };
+
+  /** The newest version that each draft had */
+  const seen = new Map<string, number>();
+  const check = () => {
+    for (const { outbox } of browser.tabs)
+      for (const { key, id, base, text, unsent } of outbox.drafts.values()) {
+        if (unsent || !id) continue;
+        if (browser.server.texts.get(`${id} ${base}`) !== text) browser.problems.push(`${seed}: a wrong text counts as saved`);
+        if (base < (seen.get(key + id) ?? 0)) browser.problems.push(`${seed}: an older text came back`);
+        seen.set(key + id, base);
+      }
+  };
+
+  const shown = (tab: Tab) => [...tab.outbox.drafts.values()].find((one) => one.open);
+  const turns = new Map<Tab, number>();
+  const enter = async (tab = pick(browser.tabs)) => {
+    const turn = (turns.get(tab) ?? 0) + 1;
+    turns.set(tab, turn);
     // A note whose first answer was lost is in the list of the server too. Who opens it there gets a second draft.
     const ids = [...(others ? browser.server.notes.keys() : browser.known)];
-    if (!ids.length || next() < 0.3) return void tab.outbox.open(null);
-    const id = pick(ids);
-    const waiting = tab.outbox.find(id);
+    const id = !ids.length || next() < 0.3 ? null : pick(ids);
+    if (id && shown(tab)?.id === id) return;
+    const found = id && !tab.outbox.find(id) ? await tab.outbox.read(id) : null;
+    if (turns.get(tab) !== turn || (found && "error" in found)) return;
+    shown(tab)?.close();
+    const waiting = id && tab.outbox.find(id);
     if (waiting) waiting.open = true;
-    else tab.outbox.open({ id, ...browser.server.notes.get(id)! });
+    else if (!id || found) tab.outbox.open(found);
+  };
+  /** The user comes back to the page. */
+  const wake = (tab: Tab) => {
+    tab.outbox.wake();
+    void tab.outbox.adopt();
+    const id = shown(tab)?.id;
+    if (id) void tab.outbox.follow(id);
   };
   const start = async () => {
     const tab = browser.tab();
     // As the page does, before it opens a note
     await Promise.all([tab.outbox.adopt(), pass(20)]);
-    enter(tab);
+    void enter(tab);
   };
   for (let i = 0; i < tabs; i++) await start();
 
   for (let step = 0; step < 80; step++) {
     const tab = pick(browser.tabs);
-    const draft = [...tab.outbox.drafts.values()].find((one) => one.open);
+    const draft = shown(tab);
     const what = next();
-    if (what < 0.6 && draft) {
-      if (draft.id === null && draft.text === "") made++;
-      draft.edit(`text ${++count} of ${seed}`);
-      expected.set(draft.key, draft.text);
-    } else if (what < 0.7) enter(tab);
-    else if (what < 0.76) rough = pick([0, 0.5, 1]);
-    else if (what < 0.8) tab.outbox.wake();
-    else if (what < 0.84) tab.outbox.hide();
-    else if (what < 0.88) void tab.outbox.adopt();
-    else if (what < 0.93) {
+    if (what < 0.55 && draft) type(tab, draft);
+    else if (what < 0.65) void enter(tab);
+    else if (what < 0.71) rough = pick([0, 0.5, 1]);
+    else if (what < 0.75) wake(tab);
+    else if (what < 0.79) tab.outbox.hide();
+    else if (what < 0.83 && draft?.id) void tab.outbox.follow(draft.id);
+    else if (what < 0.87) {
+      // The last keys right before a reload go out while the browser still keeps them.
+      if (draft) type(tab, draft);
+      const wait = pick([0, 1, 10, 200, 1990, 2010, 2050]);
+      await pass(wait);
+      tab.outbox.hide();
+      // The page can end between the request and what the store should know about it.
+      if (wait < 10 || next() < 0.5) await pass(pick([0, 0, 1, 30, 60]));
+      browser.crash(tab);
+      await start();
+    } else if (what < 0.93) {
       // A crash can take only the last few milliseconds.
       await pass(20);
       browser.crash(tab);
@@ -273,17 +509,28 @@ async function story(seed: number, { tabs, others }: { tabs: number; others: boo
       browser.server.write({ save: text, id, base: note.version, text });
       other.add(text);
     }
+    check();
     await pass(pick([1, 5, 50, 90, 500, 2500, 12_000]));
+    check();
   }
 
-  await pass(20);
-  for (const tab of browser.tabs) browser.crash(tab);
+  // With a good connection, every tab ends with the newest text.
   rough = 0;
+  for (const tab of browser.tabs) wake(tab);
+  await pass(10 * 60_000);
+  if (others) for (const tab of browser.tabs) wake(tab);
+  await pass(60_000);
+  check();
+  for (const { id, base, state } of browser.tabs.flatMap((tab) => shown(tab) ?? []))
+    if (id) expect([seed, state, base]).toEqual([seed, "saved", browser.server.notes.get(id)!.version]);
+
+  for (const tab of browser.tabs) browser.crash(tab);
   const last = browser.tab();
   void last.outbox.adopt();
   await pass(10 * 60_000);
   const lost = [...expected.values(), ...other].filter((text) => !browser.server.has(text));
   expect({ seed, lost, kept: browser.kept.size, drafts: last.outbox.drafts.size }).toEqual({ seed, lost: [], kept: 0, drafts: 0 });
+  expect(browser.problems).toEqual([]);
   return { made };
 }
 
@@ -295,7 +542,16 @@ test("no text is lost in random stories with two tabs and another device", async
   }
   // The stories are not harmless.
   expect(conflicts).toBeGreaterThan(20);
-});
+}, LONG);
+
+test("two tabs alone make a copy only when both had unsent text", async () => {
+  let conflicts = 0;
+  for (let seed = 1; seed <= 100; seed++) {
+    await story(seed, { tabs: 2, others: false });
+    conflicts += browser.server.conflicts;
+  }
+  expect(conflicts).toBeGreaterThan(5);
+}, LONG);
 
 test("one tab alone never makes a copy or a second note", async () => {
   for (let seed = 1; seed <= 50; seed++) {
@@ -303,4 +559,4 @@ test("one tab alone never makes a copy or a second note", async () => {
     expect([seed, browser.server.conflicts]).toEqual([seed, 0]);
     expect(browser.server.notes.size).toBeLessThanOrEqual(made);
   }
-});
+}, LONG);

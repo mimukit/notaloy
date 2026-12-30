@@ -78,7 +78,9 @@ The app must stay at or below 15 MB physical footprint after 5 minutes hidden, w
 - `web/README.md` describes the API and how the server treats conflicts, repeated saves and deleted notes. Update it with the code.
 - Every write goes through `#once` in `notebook.ts`, which makes it safe to repeat. A refusal is a returned value and not an error, because the text of an error can reach a log.
 - Typed text goes only through a `Draft` of `outbox.ts`, also the text of an uploaded file. The browser keeps note text only while the server may not have it.
-- An answer of the server never touches the editor while there is unsent text, so the cursor and the undo steps stay.
+- A text of the server reaches the editor only through `Draft.follow`: it must be newer, without unsent text and without a composition. Report every text that the server has with `Outbox.heard` or `Outbox.wrote`, and ask for a newer one with `Outbox.follow`.
+- Change the text of an open editor only with `load()`. `setState` of CodeMirror loses keys in Chrome on Android.
+- Say "kept in this browser" only when `Draft.kept` is true.
 - A test in `e2e/` makes its own notes with `newTitle()`, because all tests share one server. It moves the clock of the page and does not wait.
 - Note text never becomes HTML. The content security policy blocks it too.
 - Do not change the decorations of the editor while an input method composes.

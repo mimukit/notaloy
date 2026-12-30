@@ -14,14 +14,16 @@ export class HistoryScreen {
   #id = "";
   #now = "";
   #chosen: OldVersion | null = null;
+  /** The text of the chosen version, as soon as it is here */
+  #text = "";
   /** A slow answer must not replace a later one. */
   #turn = 0;
 
   constructor(
     readonly markdown: Markdown,
-    readonly actions: { restore: (version: OldVersion) => void; fail: (failure: Failure) => void },
+    readonly actions: { restore: (version: OldVersion, text: string) => void; fail: (failure: Failure) => void },
   ) {
-    this.#restore.addEventListener("click", () => this.#chosen && actions.restore(this.#chosen));
+    this.#restore.addEventListener("click", () => this.#chosen && actions.restore(this.#chosen, this.#text));
     this.#times.addEventListener("keydown", (event) => {
       if (moveFocus(event, [...this.#times.children] as HTMLElement[], ["ArrowLeft", "ArrowRight"])) (document.activeElement as HTMLElement).click();
     });
@@ -82,6 +84,7 @@ export class HistoryScreen {
     const answer: Answer<{ text: string }> = version ? await api.version(this.#id, version.version) : { text: this.#now };
     if (turn !== this.#turn) return;
     if (failed(answer)) return this.actions.fail(answer);
+    this.#text = answer.text;
     this.#old?.load(answer.text);
     this.#restore.disabled = !version;
   }

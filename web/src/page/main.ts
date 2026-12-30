@@ -6,9 +6,9 @@ import { count, readFile } from "./files.ts";
 import { HistoryScreen } from "./history.ts";
 import { entries, NoteList } from "./list.ts";
 import { NoteScreen } from "./note.ts";
-import { type Failure, Outbox } from "./outbox.ts";
-import { api, failed, SIGN_IN, SIGN_OUT } from "./server.ts";
-import { openStore, tabLocks } from "./store.ts";
+import { type Draft, type Failure, isNew, Outbox, within } from "./outbox.ts";
+import { api, failed, SIGN_IN, SIGN_OUT, unclear } from "./server.ts";
+import { became, openStore, tabLocks } from "./store.ts";
 
 type Screen = "note" | "history" | "list" | "deleted";
 type Message = [text: string, action?: { label: string; run: () => void } | { label: string; href: string }];
@@ -17,6 +17,11 @@ const phone = matchMedia("(width < 480px)");
 const panel = byId<HTMLDialogElement>("panel");
 const menu = byId("menu");
 const markdown = await loadMarkdown();
+
+// Safari on iOS zooms into a field with letters below 16 px. There, this stops only that zoom, and two fingers still work.
+// In every other browser it would stop them too. An iPad says that it is a Mac.
+if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1))
+  document.querySelector<HTMLMetaElement>("meta[name=viewport]")!.content += ", maximum-scale=1";
 
 let screen: Screen | null = null;
 let notes: NoteSummary[] | null = null;
@@ -27,22 +32,29 @@ let listScroll = 0;
 /** Grows with each change of the screen, so that a slow answer cannot replace a later screen. */
 let turn = 0;
 
-const outbox = new Outbox({
+const otherTabs = new BroadcastChannel("notaloy");
+const outbox: Outbox = new Outbox({
   store: openStore(),
   locks: tabLocks,
   server: api,
   onChange(draft) {
     if (draft === note.draft) showNote();
     if (listShown()) drawList();
+    showDanger();
   },
-  onWritten(draft) {
-    if (draft === note.draft && place().name !== draft.id) {
-      // A new note has its ID now, or a conflict made a copy.
-      history.replaceState(history.state, "", `#${draft.id}${place().screen === "history" ? "/history" : ""}`);
+  onWritten(draft, { id }, before) {
+    if (before === null) became.set(draft.key, id);
+    // A new note has its ID now, or a conflict made a copy. While another note opens, the address is that of the other.
+    const { screen, name } = place();
+    if (draft === note.draft && id !== before && (name === draft.key || name === before)) {
+      history.replaceState(history.state, "", `#${id}${screen === "history" ? "/history" : ""}`);
     }
     if (listShown()) void loadList();
   },
+  onReplaced: (draft) => draft === note.draft && note.reload(),
+  tell: (id, { version, text }) => otherTabs.postMessage({ id, version, text }),
 });
+otherTabs.addEventListener("message", ({ data }) => outbox.heard(data.id, data));
 const note = new NoteScreen(markdown, (id) => !notes || notes.some((other) => other.id === id));
 const list = new NoteList({
   open: openRow,
@@ -54,7 +66,7 @@ const list = new NoteList({
     panel.close();
   },
 });
-const old = new HistoryScreen(markdown, { restore: ({ version }) => void restoreVersion(version), fail: (failure) => explain(failure, "This version cannot be shown.") });
+const old = new HistoryScreen(markdown, { restore: ({ version }, text) => void restoreVersion(version, text), fail: (failure) => explain(failure, "This version cannot be shown.") });
 
 // Messages
 
@@ -79,6 +91,22 @@ const REASONS: Partial<Record<Failure["error"], string>> = {
 function explain({ error }: Failure, what: string): void {
   if (error === "signed-out") say(["Your login has ended.", { label: "Sign in again", href: SIGN_IN }]);
   else say([`${what} ${REASONS[error] ?? "The server had a problem. Try again."}`]);
+}
+
+/** Like `explain`, for something that the server may have done although no answer came. */
+function explainAction(failure: Failure, what: string, done: string): void {
+  if (unclear(failure)) say([`No answer came, so ${what} may be ${done} or not. Try it again.`]);
+  else explain(failure, `${what[0]!.toUpperCase()}${what.slice(1)} was not ${done}.`);
+}
+
+/** Says when a text that is not on the screen would be lost with the page. */
+function showDanger(): void {
+  const lost = outbox.unsent().filter((draft) => draft.broken && draft !== note.draft);
+  const [first] = lost;
+  const what = lost.length === 1 ? `“${markdown.title(first!.text)}” is` : `${count(lost.length)} are`;
+  const text = first ? `${what} not sent, and not kept in this browser. Leave the page open.` : "";
+  // The same words again would make a screen reader say them again.
+  if (byId("danger").textContent !== text) byId("danger").textContent = text;
 }
 
 // Addresses. The part after `#` never leaves the browser.
@@ -114,11 +142,13 @@ async function show(message: Message | null = null): Promise<void> {
   if (screen === "list") listScroll = scrollY;
   if (panel.open) panel.close();
   say(message);
-  const { screen: wanted, name } = place();
+  let { screen: wanted, name } = place();
+  const id = isNew(name) && became.get(name);
+  if (id) history.replaceState(history.state, "", `#${(name = id)}`);
 
   if (wanted === "home" || wanted === "deleted") {
     if (phone.matches) {
-      note.close();
+      closeNote();
       setScreen(wanted === "home" ? "list" : "deleted");
       showList(wanted === "home" ? "notes" : "deleted");
       return scrollTo(0, wanted === "home" ? listScroll : 0);
@@ -132,9 +162,10 @@ async function show(message: Message | null = null): Promise<void> {
     return;
   }
 
-  if (wanted === "new") {
+  // Nobody wrote in a new note that is not known any more.
+  if (wanted === "new" || (isNew(name) && note.draft?.key !== name && !outbox.find(name))) {
     // One empty note is enough.
-    if (!note.draft || note.draft.id || note.draft.unsent) note.open(outbox.open(null));
+    if (!note.draft || note.draft.id || note.draft.unsent) openNote(outbox.open(null));
     history.replaceState(history.state, "", `#${note.draft!.key}`);
     setScreen("note");
     scrollTo(0, 0);
@@ -144,7 +175,7 @@ async function show(message: Message | null = null): Promise<void> {
   if (!note.draft || (note.draft.key !== name && note.draft.id !== name)) {
     let draft = outbox.find(name);
     if (!draft) {
-      const found = await tabLocks.during(`note:${name}`, () => api.read(name));
+      const found = await outbox.read(name);
       if (mine !== turn) return;
       // This tab may have started a draft of it in the meantime.
       draft = outbox.find(name);
@@ -159,9 +190,9 @@ async function show(message: Message | null = null): Promise<void> {
       }
     }
     // An unsent copy does not know its first note after a new start.
-    const { id } = draft;
-    draft.conflictOf ??= notes?.find((other) => other.id === id)?.conflictOf ?? null;
-    note.open(draft);
+    const copy = draft.id;
+    draft.conflictOf ??= notes?.find((other) => other.id === copy)?.conflictOf ?? null;
+    openNote(draft);
     scrollTo(0, 0);
   }
   if (wanted === "note") {
@@ -182,6 +213,16 @@ async function show(message: Message | null = null): Promise<void> {
   const shown = old.show(draft.id, draft.text);
   old.focus();
   await shown;
+}
+
+function openNote(draft: Draft): void {
+  note.open(draft);
+  showDanger();
+}
+
+function closeNote(): void {
+  note.close();
+  showDanger();
 }
 
 function setScreen(next: Screen): void {
@@ -226,7 +267,11 @@ async function loadList(): Promise<void> {
   const what = listed;
   const answer = await (what === "deleted" ? api.deleted() : api.list());
   if (mine !== loads) return;
-  if (failed(answer)) return explain(answer, "The list cannot be loaded.");
+  if (failed(answer)) {
+    // What the user reads there now is more important.
+    if (!byId("notice").textContent) explain(answer, "The list cannot be loaded.");
+    return;
+  }
   if (what === "deleted") deleted = answer.notes;
   else notes = answer.notes;
   if (listShown()) drawList();
@@ -251,19 +296,19 @@ function openPanel(what: typeof listed): void {
 
 async function restore(id: string): Promise<void> {
   const answer = await api.restore(id);
-  if (failed(answer)) return explain(answer, "The note was not restored.");
+  if (failed(answer)) return explainAction(answer, "the note", "restored");
   listed = "notes";
   notes = null;
   void loadList();
   // The open note may be this one, with the version from before.
-  if (note.draft?.id === id) await follow();
+  if (note.draft?.id === id) await outbox.follow(id);
   go(`#${id}`, { message: ["Restored."] });
 }
 
 // The menu
 
 const actions: Record<string, () => void | Promise<void>> = {
-  history: () => go(`#${place().name}/history`),
+  history: () => go(`#${note.draft!.id ?? note.draft!.key}/history`),
 
   async delete() {
     const { draft } = note;
@@ -273,12 +318,15 @@ const actions: Record<string, () => void | Promise<void>> = {
     if (!id) return go("", { replace: true });
     const answer = await api.remove(id, draft.base);
     if (failed(answer)) {
-      explain(answer, "The note was not deleted.");
-      return follow();
+      explainAction(answer, "the note", "deleted");
+      return outbox.follow(id);
     }
-    note.close();
+    if (draft.unsent || draft.base > answer.version) return say(["Not deleted, because you changed it."]);
+    const undo = { label: "Undo", run: () => void restore(id) };
+    if (note.draft !== draft) return say(["Deleted. It can be restored for 30 days.", undo]);
+    closeNote();
     notes = notes?.filter((other) => other.id !== id) ?? null;
-    go("", { replace: true, message: ["Deleted. It can be restored for 30 days.", { label: "Undo", run: () => void restore(id) }] });
+    go("", { replace: true, message: ["Deleted. It can be restored for 30 days.", undo] });
   },
 
   upload: () => byId("files").click(),
@@ -294,7 +342,7 @@ const actions: Record<string, () => void | Promise<void>> = {
 
   async "sign-out"() {
     // Another tab may have unsent text too.
-    if (!(await outbox.settle()) || (await outbox.store.keys().catch(() => [])).length) return say(["You are still signed in, because some text is not sent yet."]);
+    if (!(await outbox.settle()) || (await within(1000, outbox.store.keys()).catch(() => [])).length) return say(["You are still signed in, because some text is not sent yet."]);
     location.assign(SIGN_OUT);
   },
 };
@@ -317,35 +365,34 @@ async function upload(files: File[]): Promise<void> {
   const sent = (await Promise.all(drafts.map((draft) => draft.settle()))).filter(Boolean).length;
   const texts = [];
   if (sent) texts.push(`${count(sent)} uploaded.`);
-  if (sent < drafts.length) texts.push(`${count(drafts.length - sent)} not sent yet, and kept in this browser.`);
+  const kept = drafts.filter((draft) => draft.kept).length;
+  if (kept) texts.push(`${count(kept)} not sent yet, and kept in this browser.`);
+  const lost = drafts.filter((draft) => draft.unsent).length - kept;
+  if (lost) texts.push(`${count(lost)} not sent, and not kept in this browser. Leave the page open.`);
   say([[...texts, ...problems].join(" "), sent === 1 && files.length === 1 ? { label: "Open it", href: `#${drafts[0]!.id}` } : undefined]);
   void loadList();
 }
 
-/** Shows a newer text of the open note, for example from another device. */
-async function follow(): Promise<void> {
-  const { draft } = note;
-  if (!draft?.id || draft.unsent) return;
-  const { id } = draft;
-  // Waits while another tab sends this note.
-  const found = await tabLocks.during(`note:${id}`, () => api.read(id));
-  if (!failed(found) && note.draft === draft && draft.id === id && found.version !== draft.base) note.follow(found);
+/** Looks for a newer text of the open note, for example from another device. */
+function follow(): void {
+  if (note.draft?.id) void outbox.follow(note.draft.id);
 }
 
-async function restoreVersion(version: number): Promise<void> {
+async function restoreVersion(version: number, text: string): Promise<void> {
   const { draft } = note;
   if (!draft?.id) return;
-  const answer = await api.restoreVersion(draft.id, version, draft.base);
+  const { id } = draft;
+  const answer = await api.restoreVersion(id, version, draft.base);
   if (failed(answer)) {
-    explain(answer, "The version was not restored.");
-    return follow();
+    explainAction(answer, "the version", "restored");
+    return outbox.follow(id);
   }
-  await follow();
+  outbox.wrote(id, { version: answer.version, text });
   // To the note, which is usually the page before this one.
   if (history.state?.before) {
     addEventListener("popstate", () => say(["Restored. The text from before is in the history."]), { once: true });
     history.back();
-  } else go(`#${draft.id}`, { replace: true, message: ["Restored. The text from before is in the history."] });
+  } else go(`#${id}`, { replace: true, message: ["Restored. The text from before is in the history."] });
 }
 
 // Buttons and events
@@ -392,7 +439,7 @@ function wake(): void {
   clearTimeout(waking);
   waking = setTimeout(() => {
     void outbox.adopt();
-    void follow();
+    follow();
     if (listShown()) void loadList();
   }, 50);
 }
@@ -410,5 +457,4 @@ void api.me().then((login) => {
   if (!failed(login)) byId("visitor").textContent = login.name;
 });
 // First the unsent texts of the last visit, so that a note opens with its newest text.
-await adopted;
-await show();
+await show((await adopted) ? null : ["This browser cannot keep unsent text. Leave the page open until a note says Saved."]);

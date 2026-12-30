@@ -106,11 +106,13 @@ header[data-right="0"] h1 {
 
 /* Messages are plain text. */
 #notice,
+#danger,
 #conflict {
   margin: 0;
 }
 
-#notice {
+#notice,
+#danger {
   box-sizing: border-box;
   max-width: calc(var(--text-width) + 2 * var(--margin));
   margin: 0 auto;
@@ -118,6 +120,7 @@ header[data-right="0"] h1 {
 }
 
 #notice:not(:empty),
+#danger:not(:empty),
 #conflict:not(:empty) {
   padding-top: 4px;
   padding-bottom: 8px;
@@ -555,6 +558,7 @@ header[data-right="0"] h1 {
 
   .row .link {
     min-width: 44px;
+    min-height: 44px;
   }
 }
 

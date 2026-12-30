@@ -2,7 +2,7 @@
 
 A Cloudflare Worker with one Durable Object. It serves a page to one person, who signs in through Cloudflare Access.
 
-**Not finished.** You can write, delete, restore, upload and download notes, and read their history. The search looks only at titles and previews. A page learns of a change from another device only when you come back to it. The [plan](../docs/plans/0003-plan-web-app-durable-object-2026-12-30.md) lists what comes next.
+**Not finished.** You can write, delete, restore, upload and download notes, and read their history. The search looks only at titles and previews. A page learns of a change from another device only when you come back to it. Tabs of one browser learn of it at once. The [plan](../docs/plans/0003-plan-web-app-durable-object-2026-12-30.md) lists what comes next.
 
 > [!NOTE]
 > Cloudflare can technically read what is stored in this app. There is no end-to-end encryption.
@@ -92,15 +92,18 @@ A name is the title in small letters, with `-` between the words, such as `à¦¬à¦
 
 `src/page/outbox.ts` holds these rules, and `src/page/store.ts` the parts of the browser that it needs.
 
-- **When a text goes out:** 2 seconds after the last key, at least every 10 seconds during steady typing, and at once when the page is hidden or the user leaves the note. Each note has one request at a time.
-- **What the browser keeps:** only text that the server may not have, in the IndexedDB database `notaloy`. It is written after each change, with the exact request that has no answer yet. The entry goes away as soon as the server has the text. Lists, saved notes and old versions are never stored, and the title of a note is not in the title of the page, because the browser keeps that in its history.
-- **After a lost answer:** the page sends the same request again, and then the newer text on top of the answer.
+- **When a text goes out:** 2 seconds after the last key, at least every 10 seconds during steady typing, and at once when the page is hidden or the user leaves the note. Each note has one request at a time, over all tabs of the browser. A Web Lock for each note does this. Two cases do not wait for the lock: a page that is hidden, because it may never run again, and a lock that a stopped tab holds for more than 5 seconds.
+- **When a text of the server takes the place of the text on the page:** only when its version is higher, when there is no unsent text and when no input method composes. This one rule holds for a read, for news from another tab and for a restore. A text that comes too early waits until the page may show it. A late answer with an older version is dropped. `Draft.follow` holds the rule, and `Outbox.follow(ID)` asks the server. It is safe to call at any time and many times.
+- **What the browser keeps:** only text that the server may not have, in the IndexedDB database `notaloy`. It is written after each change, with the exact request that has no answer yet and with the `save` ID of the next request. A page that closes sends its text without waiting for the store, and the next page repeats the request with the same ID, so the server does it once. The entry goes away as soon as the server has the text. Lists, saved notes and old versions are never stored, and the title of a note is not in the title of the page, because the browser keeps that in its history.
+- **After a lost answer:** the page sends the same request again, and then the newer text on top of the answer. The answer to a repeated request can be old, so the page then asks for a newer text. A delete or a restore without an answer goes out a second time with the same ID. When that gets no answer too, the page says that it does not know the result.
+- **What counts as saved:** only an answer with the ID of the note, a version and an outcome. Every other answer counts as a failure.
 - **When it tries again:** after 2 seconds, then after twice as long each time, up to 5 minutes. It also tries when the connection returns, when the user comes back to the page and when the page opens. Nothing runs when all text is sent.
-- **Two tabs:** each tab has its own entry and holds a Web Lock for it. Another tab takes an entry over only when that lock is gone, because its tab closed or crashed. Two tabs that change the same note end as a note and a conflict copy.
+- **Two tabs:** each tab has its own entry and holds a Web Lock for it. Another tab takes an entry over only when that lock is gone, because its tab closed or crashed. After each save, a tab gives the text to the other tabs through a `BroadcastChannel`, and a tab without unsent text goes on from it. One device makes a conflict copy only when two tabs had unsent text of the same note at the same time.
 - **Ended login:** a redirect, 401, 403 or a page of HTML means that the login ended. The text stays, and the page shows a link that signs in again.
 - **A note that is gone** becomes a new note. A text that the server can never take stays in the browser until the user changes it, and the page says why.
-- **A browser without room:** the page says that the text is not kept, and the browser warns before the page closes.
-- **Sign out** works only when no tab has unsent text. So it removes nothing, and nothing of a note stays in the browser.
+- **A browser that does not keep text:** the page says "kept in this browser" only after the browser confirmed it. A store that fails, or that does not answer in 1 second, counts as not kept. The page says so, also for a note that the user has left, and the browser warns before the page closes.
+- **A new note** has an address that starts with `#new-` until the server gives it an ID. The tab remembers in `sessionStorage` which ID it got, so that Back finds it. This is only a pair of random IDs, and it ends with the tab.
+- **Sign out** works only when no tab has unsent text. So it removes nothing, and no text or title of a note stays in the browser.
 
 Two limits: Safari can delete the data of a site after 7 days of use without a visit to it, also unsent text. And when an answer to a new note is lost, the list can show the note twice until the page has sent its request again.
 

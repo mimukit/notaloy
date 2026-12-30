@@ -1,6 +1,8 @@
-import { expect, test } from "vitest";
-import { readAnswer } from "../src/page/server";
+import { afterEach, expect, test, vi } from "vitest";
+import { api, readAnswer } from "../src/page/server";
 import { fullTime, shortTime } from "../src/page/time";
+
+afterEach(() => void vi.unstubAllGlobals());
 
 test.each([
   ["a redirect to the login page", new Response(null, { status: 302, headers: { Location: "https://team.example.com" } }), "signed-out"],
@@ -13,6 +15,35 @@ test.each([
 
 test("a good answer comes back as it is", async () => {
   expect(await readAnswer(Response.json({ id: "a" }))).toEqual({ id: "a" });
+});
+
+test.each([null, {}, [], "saved", { outcome: "saved", id: "a" }, { outcome: "saved", id: "", version: 5 }, { outcome: "saved", id: "a", version: "5" }, { id: "a", version: 5 }, { outcome: "saved", id: "b", version: 5 }, { outcome: "conflict", id: "a", version: 5 }, { error: "changed", outcome: "saved", id: "a", version: 5 }])(
+  "%j never counts as saved",
+  async (body) => {
+    vi.stubGlobal("fetch", async () => Response.json(body));
+    expect(await api.write({ save: "s", id: "a", base: 1, text: "x" }, false)).toEqual({ error: "failed" });
+  },
+);
+
+test("answers without the asked note are no notes", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ id: "b", version: 5, text: "x", notes: [{}], versions: [null] }));
+  expect(await Promise.all([api.read("a"), api.list(), api.versions("a"), api.version("a", 4)])).toEqual(Array(4).fill({ error: "failed" }));
+});
+
+test("an action without an answer goes out again with the same ID, also when the user repeats it", async () => {
+  const saves: string[] = [];
+  let works = false;
+  vi.stubGlobal("fetch", async (_: string, { body }: { body: string }) => {
+    saves.push(JSON.parse(body).save);
+    if (!works) throw new TypeError("lost");
+    return Response.json({ outcome: "deleted", id: "a", version: 6 });
+  });
+  expect(await api.remove("a", 5)).toEqual({ error: "offline" });
+  works = true;
+  expect(await api.remove("a", 5)).toMatchObject({ outcome: "deleted" });
+  expect([saves.length, new Set(saves).size]).toEqual([3, 1]);
+  await api.remove("a", 5);
+  expect(new Set(saves).size).toBe(2);
 });
 
 test("times are short", () => {

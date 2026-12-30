@@ -1,6 +1,6 @@
 // CodeMirror keeps `\n` between lines and forgets what was there. This field remembers it, so that a note that nobody
 // edited goes back to the server with the same bytes.
-import { type EditorState, type Extension, type Range, RangeSet, RangeValue, StateField, Text } from "@codemirror/state";
+import { type EditorState, type Extension, type Range, RangeSet, RangeValue, StateEffect, StateField, Text } from "@codemirror/state";
 
 const BREAK = /\r\n|\r|\n/g;
 
@@ -23,13 +23,18 @@ interface Endings {
   others: RangeSet<Break>;
 }
 
+const setEndings = StateEffect.define<Endings>();
+
 const endings = StateField.define<Endings>({
   create: () => ({ usual: "\n", others: RangeSet.empty }),
-  update: (value, tr) => (tr.docChanged && value.others.size ? { ...value, others: value.others.map(tr.changes) } : value),
+  update(value, tr) {
+    for (const effect of tr.effects) if (effect.is(setEndings)) return effect.value;
+    return tr.docChanged && value.others.size ? { ...value, others: value.others.map(tr.changes) } : value;
+  },
 });
 
-/** The document for a text, and the extension that remembers its line breaks. */
-export function documentOf(text: string): { doc: Text; extension: Extension } {
+/** The document for a text, and its line breaks: for a new editor, and for one that has this extension already. */
+export function documentOf(text: string): { doc: Text; extension: Extension; effect: StateEffect<unknown> } {
   const breaks = text.match(BREAK) ?? [];
   const count = (kind: string) => breaks.filter((b) => b === kind).length;
   const usual = ["\n", "\r\n", "\r"].reduce((best, kind) => (count(kind) > count(best) ? kind : best));
@@ -41,7 +46,8 @@ export function documentOf(text: string): { doc: Text; extension: Extension } {
     if (kind !== usual) others.push(new Break(kind).range(at, at + 1));
     at += 1;
   });
-  return { doc: Text.of(lines), extension: endings.init(() => ({ usual, others: RangeSet.of(others) })) };
+  const value = { usual, others: RangeSet.of(others) };
+  return { doc: Text.of(lines), extension: endings.init(() => value), effect: setEndings.of(value) };
 }
 
 /** The text with its own line breaks. */
