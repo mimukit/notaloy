@@ -32,3 +32,13 @@ test("an unusual ending goes away with its line break", () => {
   const replaced = open("one\ntwo\r\nthree\n").update({ changes: { from: 7, to: 8, insert: "-" } }).state;
   expect(textOf(replaced)).toBe("one\ntwo-three\n");
 });
+
+test.each([
+  ["a\rb\nc\n", { from: 2, insert: "\n" }, 4], // the kept `\r` comes before a usual `\n`
+  ["a\rb\rc\nd", { from: 4, to: 5 }, 3], // the usual `\r` comes before a kept `\n`
+  ["\n\r", { from: 2, insert: "\n" }, 3],
+])("two line breaks in %j never become one", (text, changes, breaks) => {
+  const state = open(text).update({ changes }).state;
+  expect(state.doc.lines).toBe(breaks + 1);
+  expect(open(textOf(state)).doc.lines).toBe(breaks + 1);
+});

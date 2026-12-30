@@ -49,13 +49,14 @@ export function textOf(state: EditorState): string {
   const { usual, others } = state.field(endings);
   const text = state.doc.toString();
   if (usual === "\n" && !others.size) return text;
-  let out = "";
-  let done = 0;
+  const kept = new Map<number, string>();
   others.between(0, text.length, (from, to, value) => {
     // An edit can put other text in the place of the line break.
-    if (to !== from + 1 || text[from] !== "\n") return;
-    out += text.slice(done, from).replaceAll("\n", usual) + value.text;
-    done = to;
+    if (to === from + 1) kept.set(from, value.text);
   });
-  return out + text.slice(done).replaceAll("\n", usual);
+  return text.replace(/\n/g, (_, at: number) => {
+    const kind = kept.get(at) ?? usual;
+    // After an edit, a `\r` can stand directly before a `\n`. Together they would be one line break, not two.
+    return kind === "\r" && text[at + 1] === "\n" && (kept.get(at + 1) ?? usual) === "\n" ? "\r\n" : kind;
+  });
 }
