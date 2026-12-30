@@ -2,14 +2,22 @@
 
 Notaloy is a macOS quick-note app. Blood 0.0.25 holds the logic, and a thin Objective-C layer holds AppKit. The plan is `docs/plans/0002-plan-notaloy-blood-v1-2026-12-29.md`.
 
+`web/` is the web app: one Cloudflare Worker with one Durable Object, in TypeScript. Its plan is `docs/plans/0003-plan-web-app-durable-object-2026-12-30.md`.
+
 ## Commands
 
 | Task | Command |
 |---|---|
 | Build the app | `scripts/build.sh` writes `build/Notaloy.app` |
-| Unit tests and linter, some seconds, no windows | `scripts/test.sh --unit` |
+| Unit tests, linter and all checks of `web/`, some seconds, no windows | `scripts/test.sh --unit` |
 | All tests and checks, about 3 minutes, opens windows | `scripts/test.sh` |
 | Measure, about 20 minutes, opens windows | `scripts/measure.sh` |
+| Build the Markdown rules for `web/`, needs `brew install lld` | `scripts/wasm.sh` |
+| Install the packages of `web/` | `cd web && pnpm install && pnpm exec playwright install chromium` |
+| Only the checks of `web/` | `cd web && pnpm run check` |
+| Run the web app on this Mac, signed in, on port 8787 | `cd web && pnpm run dev` |
+
+Run `scripts/wasm.sh` after each change to `src/markdown.blood`, and commit `web/markdown/`. Cloudflare's build has no Blood compiler, so the compiled file is in the repository. `scripts/test.sh` fails when it is old.
 
 Blood is young and changes often. Read `blood guide` and `blood show --docs NAME` and do not guess its syntax.
 
@@ -32,15 +40,36 @@ The app must stay at or below 15 MB physical footprint after 5 minutes hidden, w
 | `native/window.m`, `editor.m`, `layout.m` | Panel, text view, hidden marks and drawing |
 | `native/theme.m` | Every colour, font and distance |
 | `tests/control.m` | Simulated input and the trace, only in the test build |
+| `tests/markdown_fixture.py` | Writes what the native Markdown rules say, for the tests of `web/` |
 
 - Decisions go into Blood. Objective-C calls AppKit and draws.
 - The app logic uses the `Desktop` service and never `Native`, so that tests can replace AppKit.
 - The app blocks on the event loop. It never polls.
 - The text view never changes the note by itself. Hiding a mark is only visual.
-- Do not add Blood's `ui` package, a web view, SwiftUI or a third-party package.
+- Do not add Blood's `ui` package, a web view, SwiftUI or a third-party package to the Mac app. Only `web/` may have third-party packages, with exact versions and a committed lockfile.
 - Set text attributes only where they change. Setting the same ones again makes TextKit lay out the text many times over.
 - Do not change attributes while an input method composes.
 - The approved look is in `docs/images/`. `tests/check_look.py` fails on any changed pixel. Replace the images only when the owner approves a new look.
+
+### Web app
+
+| File in `web/` | Job |
+|---|---|
+| `src/worker/index.ts` | Checks every request, then answers it or passes it on |
+| `src/worker/login.ts`, `access.ts` | Who sent a request. The only place that knows about Cloudflare Access |
+| `src/worker/responses.ts` | Security headers, and the files of the page |
+| `src/worker/notebook.ts` | The Durable Object |
+| `src/shared/markdown.ts` | Calls the compiled Markdown rules. Works in the page and in the Worker |
+| `src/page/editor.ts`, `marks.ts`, `line-endings.ts` | The editor, its hidden marks, and the line breaks of the note |
+| `src/page/style.css`, `editor.css` | The look, from `native/theme.m` |
+| `markdown/` | Made by `scripts/wasm.sh`. Do not edit it |
+| `test/`, `e2e/` | Vitest in the Workers runtime, and Playwright |
+| `e2e/local.ts` | Runs the Worker locally behind a test login |
+
+- `web/` uses nothing outside `web/` when it is built or runs.
+- The Worker sees every request before a file is served, and refuses it without a valid login. Never add a way around the login, also not for development.
+- Note text never becomes HTML. The content security policy blocks it too.
+- Do not change the decorations of the editor while an input method composes.
 
 ## Safety and privacy
 

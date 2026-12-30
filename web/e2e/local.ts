@@ -1,0 +1,106 @@
+// Runs the Worker on this machine with a login that works in a browser. Only for development and tests.
+//
+//   node e2e/local.ts [--port 8787] [--state DIR] [--built]
+//
+// Three servers, all on 127.0.0.1 only:
+//   port      what a browser opens. It adds a signed Access token to each request, as Cloudflare does
+//   port + 1  the Worker itself, where a request without a token is refused
+//   port + 2  the public key of the test, in the place of Cloudflare's
+// The Worker has no development mode. It checks these tokens in the same way as real ones.
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { createServer, type IncomingHttpHeaders, request } from "node:http";
+import { parseArgs } from "node:util";
+
+const { values } = parseArgs({
+  options: {
+    port: { type: "string", default: "8787" },
+    state: { type: "string", default: ".wrangler/state" },
+    /** Use the page that is in dist/ already. Otherwise build it, and again after each change. */
+    built: { type: "boolean", default: false },
+  },
+});
+const port = Number(values.port);
+const host = "127.0.0.1";
+const team = `http://${host}:${port + 2}`;
+const audience = "local-test";
+
+const { privateKey, publicKey } = await generateKeyPair("RS256");
+const key = { ...(await exportJWK(publicKey)), kid: "local", alg: "RS256", use: "sig" };
+createServer((_, answer) => {
+  answer.setHeader("Content-Type", "application/json").end(JSON.stringify({ keys: [key] }));
+}).listen(port + 2, host);
+
+async function signedIn(headers: IncomingHttpHeaders): Promise<IncomingHttpHeaders> {
+  const token = await new SignJWT({ email: "you@example.com", type: "app" })
+    .setProtectedHeader({ alg: "RS256", kid: "local" })
+    .setIssuer(team)
+    .setAudience(audience)
+    .setSubject("local")
+    .setIssuedAt()
+    .setExpirationTime("1h")
+    .sign(privateKey);
+  return { ...headers, "cf-access-jwt-assertion": token };
+}
+
+const proxy = createServer(async (from, to) => {
+  const { method, url: path } = from;
+  const onward = request({ host, port: port + 1, method, path, headers: await signedIn(from.headers) }, (answer) => {
+    to.writeHead(answer.statusCode!, answer.headers);
+    answer.pipe(to);
+  });
+  onward.on("error", () => (to.headersSent ? to.destroy() : to.writeHead(502).end("The Worker does not answer yet.")));
+  from.pipe(onward);
+});
+proxy.on("upgrade", async (from, socket, head) => {
+  const onward = request({ host, port: port + 1, path: from.url, headers: await signedIn(from.headers) });
+  const lines = (status: string, raw: string[]) =>
+    `HTTP/1.1 ${status}\r\n${raw.map((part, i) => part + (i % 2 ? "\r\n" : ": ")).join("")}\r\n`;
+  onward.on("upgrade", (answer, other, first) => {
+    socket.write(lines("101 Switching Protocols", answer.rawHeaders));
+    socket.write(first);
+    other.write(head);
+    socket.pipe(other).pipe(socket);
+    socket.on("error", () => other.destroy());
+    other.on("error", () => socket.destroy());
+  });
+  onward.on("response", (answer) => {
+    socket.end(lines(`${answer.statusCode} Refused`, ["Connection", "close"]));
+    answer.resume();
+  });
+  onward.on("error", () => socket.destroy());
+  onward.end();
+});
+
+const env = { ...process.env, WRANGLER_HIDE_BANNER: "true" };
+const run = (command: string, args: string[]) => spawn(command, args, { stdio: "inherit", env });
+const children: ChildProcess[] = [];
+const stop = (code: number) => {
+  for (const child of children) child.kill();
+  process.exit(code);
+};
+process.on("SIGINT", () => stop(0));
+process.on("SIGTERM", () => stop(0));
+
+if (!values.built) {
+  const build = run("node", ["build.ts", "--watch"]);
+  build.on("exit", (code) => stop(code ?? 1));
+  children.push(build);
+}
+// `wrangler dev` needs the folder dist/.
+while (!existsSync("dist/main.js")) await new Promise((done) => setTimeout(done, 50));
+const worker = run("node_modules/.bin/wrangler", [
+  "dev",
+  `--ip=${host}`,
+  `--port=${port + 1}`,
+  "--inspector-port=0",
+  `--persist-to=${values.state}`,
+  `--var=TEAM_DOMAIN:${team}`,
+  `--var=POLICY_AUD:${audience}`,
+  "--show-interactive-dev-session=false",
+  "--log-level=warn",
+]);
+children.push(worker);
+worker.on("exit", (code) => stop(code ?? 1));
+proxy.listen(port, host, () => console.log(`Open http://localhost:${port}. You are signed in as you@example.com.`));

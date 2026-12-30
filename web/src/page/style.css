@@ -1,0 +1,35 @@
+/* Every colour, font and distance of the page, from native/theme.m. */
+@import "./editor.css";
+
+:root {
+  color-scheme: light dark;
+  --back: light-dark(#fbfaf8, #212226);
+  --text: light-dark(#242426, #e8e8ea);
+  --heading: light-dark(#111113, #ffffff);
+  --dim: light-dark(#6b6b70, #8a8b91);
+  --code-back: light-dark(#f0eeea, #2b2c31);
+  --accent: light-dark(#4f7f12, #a3d14b);
+  --selection: light-dark(#dddbd5, #3f4148);
+  --margin: 40px;
+  --text-width: 680px;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font: 15px/23px system-ui, -apple-system, sans-serif;
+  color: var(--text);
+  background: var(--back);
+}
+
+@media (width < 480px) {
+  :root {
+    --margin: 20px;
+  }
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: var(--text-width);
+  margin: 0 auto;
+  padding: 14px var(--margin) 20px;
+}

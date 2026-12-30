@@ -1,0 +1,37 @@
+{
+  "name": "notaloy-web",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "packageManager": "pnpm@12.31.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node e2e/local.ts",
+    "build": "node build.ts",
+    "typecheck": "node check.ts typecheck",
+    "lint": "oxlint --deny-warnings",
+    "test": "vitest run",
+    "e2e": "node build.ts && playwright test",
+    "check": "node check.ts",
+    "deploy": "node build.ts && wrangler deploy"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.5",
+    "jose": "6.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.13.2",
+    "@cloudflare/workers-types": "5.20261225.1",
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
+    "esbuild": "0.28.2",
+    "oxlint": "1.100.0",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2",
+    "wrangler": "4.177.0"
+  }
+}
