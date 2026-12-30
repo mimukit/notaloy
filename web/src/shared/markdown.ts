@@ -23,7 +23,14 @@ export interface Paragraph {
   flags: Uint16Array;
 }
 
+/** The title of a note without one, from the same rules. */
+export const NO_TITLE = "New note";
+
 const TITLE_LENGTH = 200;
+const PREVIEW_LENGTH = 160;
+/** The rules need much time for a very long line, and only its start can be seen. */
+const LINE_LENGTH = 4000;
+const HIDDEN = Flag.MARK | Flag.LEAD | Flag.GAP | Flag.BULLET | Flag.BOX;
 
 export class Markdown {
   readonly #wasm: Exports;
@@ -52,9 +59,32 @@ export class Markdown {
 
   /** The first heading, or else the first line with text, without its marks. */
   title(text: string): string {
+    if (text.length > LINE_LENGTH) text = text.replace(/[^\n]+/g, (line) => line.slice(0, LINE_LENGTH));
     const at = this.#put(text, TITLE_LENGTH);
     const length = Number(this.#wasm.nt_title(at, text.length, this.#out, TITLE_LENGTH));
     return String.fromCharCode(...this.#take(length));
+  }
+
+  /** The start of the text without its title and its marks, in one line. */
+  preview(text: string): string {
+    let title: string | null = this.title(text).trim();
+    let preview = "";
+    let inCode = false;
+    for (let at = 0; at < text.length && preview.length < PREVIEW_LENGTH; ) {
+      const next = text.indexOf("\n", at) + 1 || text.length;
+      const line = text.slice(at, Math.min(next, at + LINE_LENGTH));
+      at = next;
+      if (!line.trim()) continue;
+      const { kind, flags } = this.paragraph(line, inCode);
+      if (kind === Kind.FENCE_OPEN || kind === Kind.FENCE_CLOSE) inCode = kind === Kind.FENCE_OPEN;
+      let plain = "";
+      flags.forEach((flag, i) => (plain += flag & HIDDEN ? "" : line[i]));
+      plain = plain.trim();
+      if (plain.slice(0, TITLE_LENGTH).trim() === title) title = null;
+      else if (plain) preview += (preview && " ") + plain;
+    }
+    // Not half of an emoji.
+    return preview.slice(0, PREVIEW_LENGTH).replace(/[\uD800-\uDBFF]$/, "");
   }
 
   words(text: string): number {

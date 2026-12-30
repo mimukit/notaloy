@@ -1,8 +1,194 @@
 import { DurableObject } from "cloudflare:workers";
+import wasm from "../../markdown/markdown.wasm";
+import type { Changes, Note, NoteList, OldVersion, Refusal, Written } from "../shared/api";
+import { Markdown, NO_TITLE } from "../shared/markdown";
 import type { Env } from "./env";
+import { fileNames } from "./names";
+import { migrate } from "./schema";
+import { zip, type ZipFile } from "./zip";
 
-/** Holds all notes of a deployment. There is only one. The Worker has checked the login of every request before. */
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+/** How long a deleted note and the answer to a write stay. */
+const MONTH = 30 * DAY;
+const KEEP_EVERY = 10 * MINUTE;
+const KEPT_VERSIONS = 50;
+
+const SUMMARY = `id, version, title, preview, created_at AS createdAt, updated_at AS updatedAt,
+  deleted_at AS deletedAt, conflict_of AS conflictOf`;
+
+type Row = Record<string, SqlStorageValue>;
+
+interface Current {
+  id: string;
+  version: number;
+  textVersion: number;
+  updatedAt: number;
+  deletedAt: number | null;
+  text: string;
+}
+
+/** Whether the text is still the one that the sender saw. A delete and its undo change only the version. */
+const isCurrent = (note: Current, base: number) => base >= note.textVersion && base <= note.version;
+
+/**
+ * Holds all notes of a deployment. There is only one. The Worker has checked the login and the shape of every request
+ * before. A refusal is a normal answer here, because the text of an error could reach a log.
+ */
 export class Notebook extends DurableObject<Env> {
+  readonly #markdown = new Markdown(wasm);
+  /** The number of the last change. */
+  #last = 0;
+  #alarm: number | null = null;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    void ctx.blockConcurrencyWhile(async () => {
+      migrate(ctx.storage);
+      this.#last = this.#rows<{ last: number }>(
+        "SELECT coalesce(max(version), 0) AS last FROM (SELECT version FROM notes UNION ALL SELECT version FROM removed_notes)",
+      )[0]!.last;
+      this.#alarm = await ctx.storage.getAlarm();
+    });
+  }
+
+  list(): NoteList {
+    return { number: this.#last, notes: this.#rows(`SELECT ${SUMMARY} FROM notes WHERE deleted_at IS NULL ORDER BY updated_at DESC, id`) };
+  }
+
+  deleted(): NoteList {
+    return { number: this.#last, notes: this.#rows(`SELECT ${SUMMARY} FROM notes WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id`) };
+  }
+
+  /** What changed after a number, with deleted notes. A number from the future comes from before an emergency restore. */
+  changes(since: number): Changes {
+    const full = since === 0 || since > this.#last;
+    const after = full ? 0 : since;
+    return {
+      number: this.#last,
+      full,
+      notes: this.#rows(`SELECT ${SUMMARY} FROM notes WHERE version > ? ORDER BY version`, after),
+      removed: full ? [] : this.#rows<{ id: string }>("SELECT id FROM removed_notes WHERE version > ? ORDER BY version", after).map(({ id }) => id),
+    };
+  }
+
+  read(id: string): Note | Refusal {
+    return this.#rows<Note & Row>(`SELECT ${SUMMARY}, text FROM notes WHERE id = ?`, id)[0] ?? { error: "not-found" };
+  }
+
+  /** The texts before the present one, the newest first. */
+  versions(id: string): { versions: OldVersion[] } | Refusal {
+    const note = this.#current(id);
+    if (!note) return { error: "not-found" };
+    return {
+      versions: this.#rows(
+        "SELECT version, saved_at AS savedAt FROM note_versions WHERE note_id = ? AND version < ? ORDER BY version DESC",
+        id,
+        note.textVersion,
+      ),
+    };
+  }
+
+  version(id: string, version: number): (OldVersion & { text: string }) | Refusal {
+    return (
+      this.#rows<OldVersion & { text: string } & Row>(
+        "SELECT version, saved_at AS savedAt, text FROM note_versions WHERE note_id = ? AND version = ?",
+        id,
+        version,
+      )[0] ?? { error: "not-found" }
+    );
+  }
+
+  create(save: string, text: string): Promise<Written | Refusal> {
+    return this.#once(save, ["create", text], (now) => this.#insert(crypto.randomUUID(), text, now, null));
+  }
+
+  save(id: string, save: string, base: number, text: string): Promise<Written | Refusal> {
+    return this.#once(save, ["save", id, base, text], (now) => {
+      const note = this.#current(id);
+      if (!note) {
+        // An edit wins over a delete, also when the note is gone for good. An ID that never existed is refused.
+        const gone = this.#rows("DELETE FROM removed_notes WHERE id = ? RETURNING id", id).length;
+        return gone ? this.#insert(id, text, now, null) : { error: "not-found" };
+      }
+      // The text of a deleted note is in its history already, so the sender's text can take its place.
+      if (note.deletedAt === null && note.text !== text && !isCurrent(note, base)) {
+        this.#keep(id, now);
+        return { ...this.#insert(crypto.randomUUID(), text, now, id), outcome: "conflict", conflictOf: id };
+      }
+      if (note.text !== text) this.#keep(id, now, KEEP_EVERY);
+      return this.#write(note, text, now);
+    });
+  }
+
+  restoreVersion(id: string, version: number, save: string, base: number): Promise<Written | Refusal> {
+    return this.#once(save, ["restore version", id, version, base], (now) => {
+      const note = this.#current(id);
+      const old = this.version(id, version);
+      if (!note || "error" in old) return { error: "not-found" };
+      if (!isCurrent(note, base)) return { error: "changed" };
+      if (note.text !== old.text) this.#keep(id, now);
+      return this.#write(note, old.text, now);
+    });
+  }
+
+  remove(id: string, save: string, base: number): Promise<Written | Refusal> {
+    return this.#once(save, ["delete", id, base], (now) => {
+      const note = this.#current(id);
+      if (!note) return { error: "not-found" };
+      if (note.deletedAt !== null) return { outcome: "deleted", id, version: note.version };
+      // Another device wrote a newer text, and an edit wins over a delete.
+      if (!isCurrent(note, base)) return { error: "changed" };
+      this.#keep(id, now);
+      const next = this.#next(now);
+      this.#rows("UPDATE notes SET version = ?, deleted_at = ? WHERE id = ?", next, now, id);
+      return { outcome: "deleted", id, version: next };
+    });
+  }
+
+  restore(id: string, save: string): Promise<Written | Refusal> {
+    return this.#once(save, ["restore", id], (now) => {
+      const note = this.#current(id);
+      if (!note) return { error: "not-found" };
+      const { version } = this.#write(note, note.text, now);
+      return { outcome: "restored", id, version };
+    });
+  }
+
+  /** All notes that are not deleted, as a zip of `.md` files. */
+  download(): ReadableStream<Uint8Array> {
+    const notes = this.#rows<{ id: string; title: string; createdAt: number; conflictOf: string | null }>(
+      `SELECT id, iif(title = ?1 AND instr(text, ?1) = 0, '', title) AS title, created_at AS createdAt, conflict_of AS conflictOf
+       FROM notes WHERE deleted_at IS NULL ORDER BY created_at, rowid`,
+      NO_TITLE,
+    );
+    const names = fileNames(notes);
+    const read = (id: string) => this.#current(id);
+    function* files(): Generator<ZipFile> {
+      for (const [i, { id }] of notes.entries()) {
+        // Read now, so that only one text is in memory. The note may have changed or gone since the start.
+        const note = read(id);
+        if (note?.deletedAt === null) yield { name: names[i]!, time: note.updatedAt, data: new TextEncoder().encode(note.text) };
+      }
+    }
+    return zip(files());
+  }
+
+  /** Removes what is older than 30 days. */
+  override async alarm(): Promise<void> {
+    this.#alarm = null;
+    const now = Date.now();
+    this.ctx.storage.transactionSync(() => {
+      for (const { id } of this.#rows<{ id: string }>("SELECT id FROM notes WHERE deleted_at <= ?", now - MONTH)) {
+        this.#rows("DELETE FROM note_versions WHERE note_id = ?", id);
+        this.#rows("DELETE FROM notes WHERE id = ?", id);
+        this.#rows("INSERT INTO removed_notes VALUES (?, ?)", id, this.#next(now));
+      }
+      this.#rows("DELETE FROM answers WHERE at <= ?", now - MONTH);
+    });
+    await this.#setAlarm();
+  }
+
   override async fetch(): Promise<Response> {
     const { 0: client, 1: server } = new WebSocketPair();
     // Not `server.accept()`: this way the object can leave memory while pages stay connected.
@@ -13,4 +199,111 @@ export class Notebook extends DurableObject<Env> {
 
   // The page only listens.
   override webSocketMessage(): void {}
+
+  /** Runs a write in one transaction and remembers its answer. The same write again only gets that answer. */
+  async #once(save: string, asked: (string | number)[], work: (now: number) => Written | Refusal): Promise<Written | Refusal> {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(asked)));
+    const hash = btoa(String.fromCharCode(...new Uint8Array(digest)));
+    const now = Date.now();
+    const result = this.ctx.storage.transactionSync((): Written | Refusal => {
+      const first = this.#rows<{ asked: string; answer: string }>("SELECT asked, answer FROM answers WHERE save_id = ?", save)[0];
+      if (first) return first.asked === hash ? (JSON.parse(first.answer) as Written) : { error: "save-id-used" };
+      const answer = work(now);
+      if (!("error" in answer)) this.#rows("INSERT INTO answers VALUES (?, ?, ?, ?)", save, hash, JSON.stringify(answer), now);
+      return answer;
+    });
+    // A delete needs an alarm in 30 days, and an answer one day later. Usually an earlier alarm is set already.
+    if (this.#alarm === null || this.#alarm > now + MONTH) await this.#setAlarm();
+    return result;
+  }
+
+  /** Sets the alarm for the oldest thing that must go. Answers wait one more day, so that one alarm removes many. */
+  async #setAlarm(): Promise<void> {
+    const { due } = this.#rows<{ due: number | null }>(
+      "SELECT min(due) AS due FROM (SELECT min(deleted_at) + ?1 AS due FROM notes UNION ALL SELECT min(at) + ?1 + ?2 FROM answers)",
+      MONTH,
+      DAY,
+    )[0]!;
+    if (due === null || due === this.#alarm) return;
+    await this.ctx.storage.setAlarm(due);
+    this.#alarm = due;
+  }
+
+  #rows<T extends object = Row>(query: string, ...values: (string | number | null)[]): T[] {
+    return this.ctx.storage.sql.exec<Row>(query, ...values).toArray() as unknown as T[];
+  }
+
+  #current(id: string): Current | undefined {
+    return this.#rows<Current>(
+      "SELECT id, version, text_version AS textVersion, updated_at AS updatedAt, deleted_at AS deletedAt, text FROM notes WHERE id = ?",
+      id,
+    )[0];
+  }
+
+  /**
+   * The next number. It follows the clock, so that after an emergency restore no number is used a second time for
+   * another text.
+   */
+  #next(now: number): number {
+    return (this.#last = Math.max(this.#last + 1, now));
+  }
+
+  #insert(id: string, text: string, now: number, conflictOf: string | null): Written {
+    const version = this.#next(now);
+    this.#rows(
+      `INSERT INTO notes (id, version, text_version, title, preview, created_at, updated_at, conflict_of, text)
+       VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?5, ?6, ?7)`,
+      id,
+      version,
+      this.#markdown.title(text),
+      this.#markdown.preview(text),
+      now,
+      conflictOf,
+      text,
+    );
+    return { outcome: "saved", id, version };
+  }
+
+  /** Copies the present text of a note into its history, unless a version was kept in the last `pause` milliseconds. */
+  #keep(id: string, now: number, pause = 0): void {
+    if (pause) {
+      const newest = this.#rows<{ kept: number }>("SELECT kept_at AS kept FROM note_versions WHERE note_id = ? ORDER BY version DESC LIMIT 1", id)[0];
+      if (newest && now - newest.kept <= pause) return;
+    }
+    // The same text can be there already, for example after a delete and its undo.
+    this.#rows(
+      `INSERT OR IGNORE INTO note_versions (note_id, version, saved_at, kept_at, text)
+       SELECT id, text_version, updated_at, ?, text FROM notes WHERE id = ?`,
+      now,
+      id,
+    );
+    this.#rows(
+      `DELETE FROM note_versions WHERE note_id = ?1
+       AND version <= (SELECT version FROM note_versions WHERE note_id = ?1 ORDER BY version DESC LIMIT 1 OFFSET ?2)`,
+      id,
+      KEPT_VERSIONS,
+    );
+  }
+
+  /** Gives a note this text, and brings it back when it was deleted. */
+  #write(note: Current, text: string, now: number): Written {
+    const { id } = note;
+    if (note.text === text && note.deletedAt === null) return { outcome: "saved", id, version: note.version };
+    const version = this.#next(now);
+    if (note.text === text) {
+      this.#rows("UPDATE notes SET version = ?, deleted_at = NULL WHERE id = ?", version, id);
+    } else {
+      this.#rows(
+        `UPDATE notes SET version = ?1, text_version = ?1, title = ?2, preview = ?3, updated_at = ?4, deleted_at = NULL, text = ?5
+         WHERE id = ?6`,
+        version,
+        this.#markdown.title(text),
+        this.#markdown.preview(text),
+        now,
+        text,
+        id,
+      );
+    }
+    return { outcome: "saved", id, version };
+  }
 }

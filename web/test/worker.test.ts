@@ -1,15 +1,8 @@
 import { env } from "cloudflare:workers";
 import { expect, test } from "vitest";
-import worker from "../src/worker/index";
-import { DEVICE, PERSON, token } from "./access";
+import { DEVICE, PERSON } from "./access";
+import { ask, HOME } from "./ask";
 
-const HOME = "https://notes.example.com";
-
-async function ask(path: string, { as, ...init }: RequestInit & { as?: typeof PERSON | typeof DEVICE } = {}, bindings = env) {
-  const headers = new Headers(init.headers);
-  if (as) headers.set("Cf-Access-Jwt-Assertion", await token(as));
-  return worker.fetch(new Request(HOME + path, { ...init, headers }) as Parameters<typeof worker.fetch>[0], bindings);
-}
 const socket = (headers: Record<string, string> = {}) => ({ headers: { Upgrade: "websocket", ...headers } });
 
 test("without a login every address is refused, also one that does not exist", async () => {

@@ -58,7 +58,10 @@ The app must stay at or below 15 MB physical footprint after 5 minutes hidden, w
 | `src/worker/index.ts` | Checks every request, then answers it or passes it on |
 | `src/worker/login.ts`, `access.ts` | Who sent a request. The only place that knows about Cloudflare Access |
 | `src/worker/responses.ts` | Security headers, and the files of the page |
-| `src/worker/notebook.ts` | The Durable Object |
+| `src/worker/api.ts` | The addresses of the API, and the check of every value in a request |
+| `src/worker/notebook.ts`, `schema.ts` | The Durable Object: the only code that reads and writes notes, and its tables |
+| `src/worker/names.ts`, `zip.ts` | The file names of notes, and the download |
+| `src/shared/api.ts` | The types that the page and the Worker share |
 | `src/shared/markdown.ts` | Calls the compiled Markdown rules. Works in the page and in the Worker |
 | `src/page/editor.ts`, `marks.ts`, `line-endings.ts` | The editor, its hidden marks, and the line breaks of the note |
 | `src/page/style.css`, `editor.css` | The look, from `native/theme.m` |
@@ -68,6 +71,8 @@ The app must stay at or below 15 MB physical footprint after 5 minutes hidden, w
 
 - `web/` uses nothing outside `web/` when it is built or runs.
 - The Worker sees every request before a file is served, and refuses it without a valid login. Never add a way around the login, also not for development.
+- `web/README.md` describes the API and how the server treats conflicts, repeated saves and deleted notes. Update it with the code.
+- Every write goes through `#once` in `notebook.ts`, which makes it safe to repeat. A refusal is a returned value and not an error, because the text of an error can reach a log.
 - Note text never becomes HTML. The content security policy blocks it too.
 - Do not change the decorations of the editor while an input method composes.
 

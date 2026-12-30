@@ -2,7 +2,7 @@
 
 A Cloudflare Worker with one Durable Object. It serves a page to one person, who signs in through Cloudflare Access.
 
-**Not finished.** It has the login and the editor module, but it keeps no notes yet. The [plan](../docs/plans/0003-plan-web-app-durable-object-2026-12-30.md) lists what comes next.
+**Not finished.** It has the login, the editor module and the API for notes, but the page does not show notes yet. The [plan](../docs/plans/0003-plan-web-app-durable-object-2026-12-30.md) lists what comes next.
 
 > [!NOTE]
 > Cloudflare can technically read what is stored in this app. There is no end-to-end encryption.
@@ -29,6 +29,66 @@ pnpm exec playwright install chromium
 The Worker has no development mode without a login. `pnpm run dev` starts a small local server in front of it. That server signs a test token for each request, as Cloudflare Access does. The Worker itself is on port 8788 and refuses a request without a token.
 
 `markdown/` holds the Markdown rules of the Mac app as WebAssembly. `scripts/wasm.sh` in the root of the repository makes it.
+
+## API
+
+`src/shared/api.ts` has the types of all answers. Every address needs the login, and a write also needs the `Origin` rule below. All values are JSON.
+
+| Request | Body | What it does |
+|---|---|---|
+| `GET /api/notes` | | Lists the notes, the newest text first, without their texts |
+| `POST /api/notes` | `save`, `text` | Creates a note |
+| `GET /api/notes/ID` | | Reads a note, also a deleted one |
+| `PUT /api/notes/ID` | `save`, `base`, `text` | Saves a note |
+| `POST /api/notes/ID/delete` | `save`, `base` | Deletes a note for 30 days, and then for good |
+| `POST /api/notes/ID/restore` | `save` | Brings a deleted note back |
+| `GET /api/notes/ID/versions` | | Lists the older texts with their times. The present text is not in the list |
+| `GET /api/notes/ID/versions/VERSION` | | Reads an older text |
+| `POST /api/notes/ID/versions/VERSION/restore` | `save`, `base` | Makes an older text the present one |
+| `GET /api/deleted` | | Lists the deleted notes |
+| `GET /api/changes/NUMBER` | | Lists what changed after this number. 0 gives everything |
+| `GET /api/download` | | Gives all notes as a zip of `.md` files |
+
+### Write
+
+- **`save`** is a new ID for each write: 16 to 64 letters, digits, `-` or `_`, such as a random UUID. When no answer arrives, send exactly the same request again. The server returns the first answer and does nothing. When the text changed since then, repeat the old request first, and then send the new text with a new ID.
+- **`base`** is the `version` of the note that the user saw.
+- **The answer** has `outcome`, `id` and `version`. Go on with this `id` and this `version`.
+- **A conflict** has the outcome `conflict` and status 200. The note had a newer text and keeps it. The sent text is now a note of its own: `id` names this copy, and `conflictOf` names the first note.
+- **A save to a deleted note** always brings the note back with the sent text, also from an old `base`. The deleted text stays in the history. This works after the 30 days too, but then the history is gone.
+- **A delete or a restore of an old text** from an old `base` is refused with `changed`, because the note has a text that the user did not see.
+- **The same text again** changes nothing.
+
+The server remembers a `save` ID for 30 days. After that, a repeated save cannot lose text, but it can make a conflict copy, and a repeated create makes a second note.
+
+### Changes
+
+A version is the number of the last change of a note. Numbers grow over all notes and follow the clock, so they have gaps. Keep the `number` of an answer and ask with it the next time. The answer has each changed note once, with `deletedAt` for a deleted one, and in `removed` the IDs of notes that are gone for good. When `full` is true, forget every note that is not in the answer. This happens for 0, and for a number that is higher than the last one, as after an emergency restore.
+
+### Refusals
+
+A refusal is `{ "error": CODE, "message": TEXT }`. It never holds a part of a note.
+
+| Status | Codes |
+|---|---|
+| 400 | `bad-request`, or `not-unicode` for a text with half of a surrogate pair |
+| 404 | `not-found` |
+| 405 | `wrong-method` |
+| 409 | `changed`, or `save-id-used` when the ID belongs to another write |
+| 413 | `too-large`: a note has at most 1,000,000 bytes of UTF-8 |
+| 500 | `failed`: nothing was done, or the answer was lost. Send the same request again |
+
+The Worker answers 403 and 503 in plain text when the login is missing.
+
+### File names in the zip
+
+A name is the title in small letters, with `-` between the words, such as `বাজারের-তালিকা.md`. A note without a title is `untitled.md`. A second note with the same name gets ` 2`. A conflict copy is `NAME (conflict YYYY-MM-DD HHMM).md`, with the time in UTC. The files are not compressed.
+
+## Storage
+
+One Durable Object holds everything in SQLite. `src/worker/schema.ts` has the tables and explains their columns. To change the schema, add an entry to `CHANGES` that only adds, and never edit an old one. The object applies the missing entries when it starts.
+
+A usual save writes 2 rows: the note and the answer to the save. The answer costs one more row when it is removed after 30 days. A save that keeps an old text writes 3 rows, and 4 when the history is full. `test/notes.test.ts` counts these rows with `rowsWritten`.
 
 ## Set up your own copy
 
