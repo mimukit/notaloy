@@ -1,15 +1,17 @@
 // Runs the Worker on this machine with a login that works in a browser. Only for development and tests.
 //
-//   node e2e/local.ts [--port 8787] [--state DIR] [--built]
+//   node e2e/local.ts [--port 8787] [--state DIR] [--fresh] [--built]
 //
 // Three servers, all on 127.0.0.1 only:
 //   port      what a browser opens. It adds a signed Access token to each request, as Cloudflare does
 //   port + 1  the Worker itself, where a request without a token is refused
 //   port + 2  the public key of the test, in the place of Cloudflare's
+// `/cdn-cgi/access/logout` ends the login of one browser. After that every request goes to a login page on port + 2,
+// which is another site, as with Access.
 // The Worker has no development mode. It checks these tokens in the same way as real ones.
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, request } from "node:http";
 import { parseArgs } from "node:util";
 
@@ -17,6 +19,8 @@ const { values } = parseArgs({
   options: {
     port: { type: "string", default: "8787" },
     state: { type: "string", default: ".wrangler/state" },
+    /** Start without the notes of the last run. */
+    fresh: { type: "boolean", default: false },
     /** Use the page that is in dist/ already. Otherwise build it, and again after each change. */
     built: { type: "boolean", default: false },
   },
@@ -28,7 +32,11 @@ const audience = "local-test";
 
 const { privateKey, publicKey } = await generateKeyPair("RS256");
 const key = { ...(await exportJWK(publicKey)), kid: "local", alg: "RS256", use: "sig" };
-createServer((_, answer) => {
+createServer((asked, answer) => {
+  if (asked.url === "/login") {
+    answer.setHeader("Content-Type", "text/html").end(`<a href="http://localhost:${port}/local/sign-in">Sign in as you@example.com</a>`);
+    return;
+  }
   answer.setHeader("Content-Type", "application/json").end(JSON.stringify({ keys: [key] }));
 }).listen(port + 2, host);
 
@@ -44,8 +52,12 @@ async function signedIn(headers: IncomingHttpHeaders): Promise<IncomingHttpHeade
   return { ...headers, "cf-access-jwt-assertion": token };
 }
 
+const LOGIN = "local-login=ended";
 const proxy = createServer(async (from, to) => {
   const { method, url: path } = from;
+  if (path === "/cdn-cgi/access/logout") return to.writeHead(302, { "Set-Cookie": `${LOGIN}; Path=/`, Location: "/" }).end();
+  if (path === "/local/sign-in") return to.writeHead(302, { "Set-Cookie": `${LOGIN}; Path=/; Max-Age=0`, Location: "/" }).end();
+  if (from.headers.cookie?.includes(LOGIN)) return to.writeHead(302, { Location: `${team}/login` }).end();
   const onward = request({ host, port: port + 1, method, path, headers: await signedIn(from.headers) }, (answer) => {
     to.writeHead(answer.statusCode!, answer.headers);
     answer.pipe(to);
@@ -83,6 +95,11 @@ const stop = (code: number) => {
 process.on("SIGINT", () => stop(0));
 process.on("SIGTERM", () => stop(0));
 
+if (values.fresh) {
+  // Only a folder that this tool made itself
+  if (!/^\.wrangler\/[\w-]+$/.test(values.state)) throw new Error("--fresh needs a --state folder directly in .wrangler/");
+  rmSync(values.state, { recursive: true, force: true });
+}
 if (!values.built) {
   const build = run("node", ["build.ts", "--watch"]);
   build.on("exit", (code) => stop(code ?? 1));

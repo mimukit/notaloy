@@ -35,6 +35,8 @@ export function createEditor({ parent, markdown, text, readOnly = false, onChang
     history(),
     marks(markdown),
     EditorView.lineWrapping,
+    // The header and the line with the state cover the top of the page.
+    EditorView.scrollMargins.of(() => ({ top: 80, bottom: 40 })),
     EditorView.cspNonce.of(nonce),
     EditorView.contentAttributes.of({ "aria-label": "Note" }),
     EditorState.readOnly.of(readOnly),
@@ -48,6 +50,20 @@ export function createEditor({ parent, markdown, text, readOnly = false, onChang
     return EditorState.create({ doc, selection: { anchor: Math.min(cursor, doc.length) }, extensions: [extension, extensions] });
   };
   const view = new EditorView({ parent, state: stateOf(text, 0) });
+  // In Chrome on Android, CodeMirror waits one frame with Enter and drops it when another key comes first. That wait is
+  // for browsers without EditContext, where the input method works on the page. This listener runs before that code.
+  view.dom.addEventListener(
+    "keydown",
+    (event) => {
+      const usesContext = !!(view.contentDOM as { editContext?: unknown }).editContext;
+      if (!usesContext || event.key !== "Enter" || event.isComposing || view.compositionStarted) return;
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      insertNewline(view);
+    },
+    true,
+  );
   return {
     view,
     text: () => textOf(view.state),

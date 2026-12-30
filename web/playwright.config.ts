@@ -15,7 +15,7 @@ export default defineConfig({
     { name: "phone", use: devices["Pixel 7"] },
   ],
   webServer: {
-    command: `node e2e/local.ts --built --port ${port} --state .wrangler/e2e`,
+    command: `node e2e/local.ts --built --port ${port} --state .wrangler/e2e --fresh`,
     url: `http://localhost:${port}/api/me`,
     gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
   },

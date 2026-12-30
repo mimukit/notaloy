@@ -33,6 +33,15 @@ export interface Changes extends NoteList {
   full: boolean;
   /** Notes that are gone for good. */
   removed: string[];
+  /** `checkOf` all notes here. When the receiver's notes give another value after this answer, it asks again with 0. */
+  check: string;
+}
+
+/** SHA-256 in hexadecimal over one line `ID VERSION` for each note, also for deleted ones, sorted and each with `\n`. */
+export async function checkOf(notes: Pick<NoteSummary, "id" | "version">[]): Promise<string> {
+  const lines = notes.map(({ id, version }) => `${id} ${version}\n`).sort();
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(lines.join("")));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export interface OldVersion {

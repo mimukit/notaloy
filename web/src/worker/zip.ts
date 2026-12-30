@@ -7,8 +7,9 @@ export interface ZipFile {
 }
 
 const UTF8_NAME = 0x800;
-const MAX_FILES = 0xffff;
-const MAX_SIZE = 0xffffffff;
+// These two values themselves mean that the real one is in another format.
+const MAX_FILES = 0xffff - 1;
+const MAX_SIZE = 0xffffffff - 1;
 
 const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
   for (let bit = 0; bit < 8; bit++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
@@ -42,7 +43,8 @@ function dosTime(time: number): [2 | 4, number][] {
   ];
 }
 
-function* parts(files: Iterable<ZipFile>): Generator<Uint8Array<ArrayBuffer>> {
+/** The bytes of the zip, piece by piece. */
+export function* parts(files: Iterable<ZipFile>): Generator<Uint8Array<ArrayBuffer>> {
   const directory: Uint8Array<ArrayBuffer>[] = [];
   let count = 0;
   let offset = 0;

@@ -7,8 +7,9 @@ declare global {
   }
 }
 
-/** Puts an editor on the page. It comes from the same file that the app uses. */
+/** Puts only an editor on the page, without the app. It comes from the same file that the app uses. */
 export async function openNote(page: Page, text: string, readOnly = false) {
+  await page.route("**/main.js", (route) => route.fulfill({ contentType: "text/javascript", body: "" }));
   await page.goto("/");
   await page.evaluate(
     async ({ text, readOnly }) => {

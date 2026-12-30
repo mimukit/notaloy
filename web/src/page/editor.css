@@ -156,7 +156,7 @@
 .nt-box::before {
   content: "";
   position: absolute;
-  inset: -6px;
+  inset: -4px -14.5px;
 }
 
 .nt-box[aria-checked="true"] {

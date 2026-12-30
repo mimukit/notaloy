@@ -1,5 +1,6 @@
 /* Every colour, font and distance of the page, from native/theme.m. */
 @import "./editor.css";
+@import "./screens.css";
 
 :root {
   color-scheme: light dark;
@@ -12,15 +13,24 @@
   --selection: light-dark(#dddbd5, #3f4148);
   --margin: 40px;
   --text-width: 680px;
+  --header: 44px;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font: 15px/23px system-ui, -apple-system, sans-serif;
+  /* The system font has no Bangla letters on every system. These names stand for Android, Apple and Windows. */
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Bengali", "Noto Sans Bengali UI", "Kohinoor Bangla",
+    "Bangla Sangam MN", "Nirmala UI", sans-serif;
+  font: 15px/23px var(--font);
   color: var(--text);
   background: var(--back);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 @media (width < 480px) {
   :root {
     --margin: 20px;
+    /* Safari on a phone zooms into a field with smaller letters. */
+    font-size: 16px;
+    line-height: 24px;
   }
 }
 
@@ -29,7 +39,8 @@ body {
 }
 
 main {
-  max-width: var(--text-width);
+  box-sizing: border-box;
+  max-width: calc(var(--text-width) + 2 * var(--margin));
   margin: 0 auto;
-  padding: 14px var(--margin) 20px;
+  padding: 0 var(--margin) 20px;
 }

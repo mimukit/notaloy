@@ -1,7 +1,7 @@
 import { evictDurableObject, reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { type Changes, MAX_NOTE, type Note, type NoteList, type OldVersion, type Written } from "../src/shared/api";
+import { type Changes, checkOf, MAX_NOTE, type Note, type NoteList, type OldVersion, type Written } from "../src/shared/api";
 import { DEVICE } from "./access";
 import { ask } from "./ask";
 
@@ -371,7 +371,7 @@ test("changes since a number", async () => {
   const a = await create("a");
   const b = await create("b");
   expect(b.version).toBeGreaterThan(a.version);
-  expect(await changes(b.version)).toEqual({ number: b.version, full: false, notes: [], removed: [] });
+  expect(await changes(b.version)).toEqual({ number: b.version, full: false, notes: [], removed: [], check: await checkOf([a, b]) });
   const gone = await remove(a.id, a.version);
   const news = await changes(b.version);
   expect(news).toMatchObject({ number: gone.version, notes: [{ id: a.id, deletedAt: START }] });
@@ -380,6 +380,55 @@ test("changes since a number", async () => {
   expect((await changes(1)).notes.map((note) => note.id)).toEqual([a.id, b.id]);
   // The first question, and a number from before an emergency restore, get everything.
   for (const since of [0, news.number + DAY]) expect(await changes(since)).toMatchObject({ full: true, notes: [{ id: a.id }, { id: b.id }] });
+});
+
+test("a device learns of an emergency restore, also after later writes", async () => {
+  /** What a device does with the answers. */
+  const known = new Map<string, number>();
+  let number = 0;
+  const follow = async (since = number): Promise<Changes> => {
+    const news = await changes(since);
+    if (news.full) known.clear();
+    for (const note of news.notes) known.set(note.id, note.version);
+    for (const id of news.removed) known.delete(id);
+    number = news.number;
+    const same = news.check === (await checkOf([...known].map(([id, version]) => ({ id, version }))));
+    return same ? news : follow(0);
+  };
+  const a = await create("a");
+  const tables = ["notes", "note_versions", "removed_notes", "answers"];
+  const backup = await everything();
+  later(MINUTE);
+  await put(a.id, a.version, "a, rolled back later");
+  await create("lost later");
+  expect((await follow()).full).toBe(true);
+  later(MINUTE);
+  await create("b");
+  // Without a restore the short answer is enough.
+  expect((await follow()).full).toBe(false);
+  // The restore puts back every table, and nothing in the object says so.
+  await runInDurableObject(notebook(), (_, { storage: { sql } }) => {
+    tables.forEach((table, i) => {
+      sql.exec(`DELETE FROM ${table}`);
+      for (const row of backup[i]!) sql.exec(`INSERT INTO ${table} VALUES (${Object.keys(row).map(() => "?").join()})`, ...Object.values(row));
+    });
+  });
+  await evictDurableObject(notebook());
+  later(MINUTE);
+  const c = await create("c");
+  expect((await changes(number)).full).toBe(false);
+  expect((await follow()).full).toBe(true);
+  expect(known).toEqual(new Map([[a.id, a.version], [c.id, c.version]]));
+});
+
+test("a clock that went back does not stop the history", async () => {
+  let { id, version } = await create("one");
+  ({ version } = await put(id, version, "two"));
+  later(-DAY);
+  ({ version } = await put(id, version, "three"));
+  // From now on the pause counts from the new time.
+  ({ version } = await put(id, version, "four"));
+  expect(await oldTexts(id)).toEqual(["two", "one"]);
 });
 
 test("numbers go up when the clock goes back and after a new start", async () => {
@@ -458,6 +507,7 @@ test("a failure gives status 500 and no text of a note in the answer or the log"
   expect(log.mock.calls).toEqual([["A request to the notebook failed:", "Error"]]);
   // The whole save is undone, also the version that was kept before the failure.
   expect(await everything()).toEqual(before);
+  expect((await get<NoteList>("/api/notes")).number).toBe(version);
   log.mockRestore();
 });
 

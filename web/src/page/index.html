@@ -2,7 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- With the last value, the keyboard of a phone makes the page smaller and does not cover it. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <!-- The Worker fills it in for each request. The editor needs it for its style element. -->
     <meta name="style-nonce" content="" />
     <title>Notaloy</title>
@@ -10,8 +11,61 @@
     <script type="module" src="/main.js"></script>
   </head>
   <body>
+    <header>
+      <button id="back" class="icon" aria-label="Back" hidden>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5 6.5 10l5.5 5.5" /></svg>
+      </button>
+      <button id="menu-button" class="icon" aria-label="Menu" aria-haspopup="menu" popovertarget="menu">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path class="dots" d="M4.5 10h0M10 10h0M15.5 10h0" /></svg>
+      </button>
+      <h1 id="title"></h1>
+      <button id="new" class="icon" aria-label="New note">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
+      </button>
+      <button id="all" class="icon" aria-label="All notes">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.8h14M3 10h14M3 14.2h14" /></svg>
+      </button>
+    </header>
+    <div id="menu" role="menu" aria-label="Menu" popover>
+      <button role="menuitem" data-do="history">History</button>
+      <button role="menuitem" data-do="delete">Delete note</button>
+      <button role="menuitem" data-do="upload">Upload notes</button>
+      <button role="menuitem" data-do="download">Download all notes</button>
+      <button role="menuitem" data-do="sign-out">Sign out</button>
+      <p id="visitor" role="presentation"></p>
+    </div>
+    <input id="files" type="file" accept=".md,.markdown,text/markdown,text/plain" multiple hidden />
+    <p id="notice" role="status"></p>
     <main>
-      <p id="visitor" role="status"></p>
+      <section id="note" hidden>
+        <p id="conflict" role="status"></p>
+        <p id="state"></p>
+        <p id="alarm" role="status"></p>
+        <div id="text"></div>
+      </section>
+      <section id="history" hidden>
+        <div id="versions">
+          <div id="times" role="tablist" aria-label="Versions"></div>
+          <button id="restore" class="link">Restore this version</button>
+        </div>
+        <div id="old" role="tabpanel"></div>
+      </section>
+      <!-- On a desktop the list is in the panel. -->
+      <section id="list" hidden>
+        <div id="finder">
+          <label id="search">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5" /><path d="m10.8 10.8 3.7 3.7" /></svg>
+            <input type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off" spellcheck="false" />
+          </label>
+          <p id="heading">Recently deleted</p>
+          <div id="scroll">
+            <ul id="rows"></ul>
+            <p id="empty" role="status"></p>
+            <button id="end" class="link"></button>
+          </div>
+        </div>
+      </section>
     </main>
+    <dialog id="panel" aria-label="Notes"></dialog>
   </body>
 </html>

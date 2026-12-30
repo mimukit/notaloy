@@ -27,7 +27,8 @@ test("the page says who is signed in, and breaks no rule of its security policy"
   const problems: string[] = [];
   page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
   await page.goto("/");
-  await expect(page.getByRole("status")).toHaveText("Signed in as you@example.com");
+  await page.getByRole("button", { name: "Menu" }).click();
+  await expect(page.getByText("you@example.com")).toBeVisible();
   expect(problems).toEqual([]);
 });
 

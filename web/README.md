@@ -2,7 +2,7 @@
 
 A Cloudflare Worker with one Durable Object. It serves a page to one person, who signs in through Cloudflare Access.
 
-**Not finished.** It has the login, the editor module and the API for notes, but the page does not show notes yet. The [plan](../docs/plans/0003-plan-web-app-durable-object-2026-12-30.md) lists what comes next.
+**Not finished.** You can write, delete, restore, upload and download notes, and read their history. The search looks only at titles and previews. A page learns of a change from another device only when you come back to it. The [plan](../docs/plans/0003-plan-web-app-durable-object-2026-12-30.md) lists what comes next.
 
 > [!NOTE]
 > Cloudflare can technically read what is stored in this app. There is no end-to-end encryption.
@@ -26,7 +26,7 @@ pnpm exec playwright install chromium
 | `pnpm run build` | Builds the page into `dist/` |
 | `pnpm run deploy` | Builds the page and deploys to your Cloudflare account |
 
-The Worker has no development mode without a login. `pnpm run dev` starts a small local server in front of it. That server signs a test token for each request, as Cloudflare Access does. The Worker itself is on port 8788 and refuses a request without a token.
+The Worker has no development mode without a login. `pnpm run dev` starts a small local server in front of it. That server signs a test token for each request, as Cloudflare Access does. The Worker itself is on port 8788 and refuses a request without a token. **Sign out** works there too, and a login page on port 8789 takes the place of Access.
 
 `markdown/` holds the Markdown rules of the Mac app as WebAssembly. `scripts/wasm.sh` in the root of the repository makes it.
 
@@ -63,7 +63,11 @@ The server remembers a `save` ID for 30 days. After that, a repeated save cannot
 
 ### Changes
 
-A version is the number of the last change of a note. Numbers grow over all notes and follow the clock, so they have gaps. Keep the `number` of an answer and ask with it the next time. The answer has each changed note once, with `deletedAt` for a deleted one, and in `removed` the IDs of notes that are gone for good. When `full` is true, forget every note that is not in the answer. This happens for 0, and for a number that is higher than the last one, as after an emergency restore.
+A version is the number of the last change of a note. Numbers grow over all notes and follow the clock, so they have gaps. Keep the `number` of an answer and ask with it the next time. The answer has each changed note once, with `deletedAt` for a deleted one, and in `removed` the IDs of notes that are gone for good. When `full` is true, forget every note that is not in the answer. This happens for 0, and for a number that is higher than the last one.
+
+Always compare `check` after you applied an answer. It is the SHA-256, in hexadecimal, over one line `ID VERSION` for each note of the server, also for deleted ones, sorted and each with a line feed. `checkOf` in `src/shared/api.ts` calculates it. When your own notes give another value, ask again with 0.
+
+The reason is Cloudflare's emergency restore. It takes back the whole database with everything that the object could remember, so the server does not know that there was one. After the next write, an old number looks valid again. Only the device still has the lost notes, and `check` shows it the difference. The restore needs no extra step for this.
 
 ### Refusals
 
@@ -83,6 +87,22 @@ The Worker answers 403 and 503 in plain text when the login is missing.
 ### File names in the zip
 
 A name is the title in small letters, with `-` between the words, such as `বাজারের-তালিকা.md`. A note without a title is `untitled.md`. A second note with the same name gets ` 2`. A conflict copy is `NAME (conflict YYYY-MM-DD HHMM).md`, with the time in UTC. The files are not compressed.
+
+## Unsent text
+
+`src/page/outbox.ts` holds these rules, and `src/page/store.ts` the parts of the browser that it needs.
+
+- **When a text goes out:** 2 seconds after the last key, at least every 10 seconds during steady typing, and at once when the page is hidden or the user leaves the note. Each note has one request at a time.
+- **What the browser keeps:** only text that the server may not have, in the IndexedDB database `notaloy`. It is written after each change, with the exact request that has no answer yet. The entry goes away as soon as the server has the text. Lists, saved notes and old versions are never stored, and the title of a note is not in the title of the page, because the browser keeps that in its history.
+- **After a lost answer:** the page sends the same request again, and then the newer text on top of the answer.
+- **When it tries again:** after 2 seconds, then after twice as long each time, up to 5 minutes. It also tries when the connection returns, when the user comes back to the page and when the page opens. Nothing runs when all text is sent.
+- **Two tabs:** each tab has its own entry and holds a Web Lock for it. Another tab takes an entry over only when that lock is gone, because its tab closed or crashed. Two tabs that change the same note end as a note and a conflict copy.
+- **Ended login:** a redirect, 401, 403 or a page of HTML means that the login ended. The text stays, and the page shows a link that signs in again.
+- **A note that is gone** becomes a new note. A text that the server can never take stays in the browser until the user changes it, and the page says why.
+- **A browser without room:** the page says that the text is not kept, and the browser warns before the page closes.
+- **Sign out** works only when no tab has unsent text. So it removes nothing, and nothing of a note stays in the browser.
+
+Two limits: Safari can delete the data of a site after 7 days of use without a visit to it, also unsent text. And when an answer to a new note is lost, the list can show the note twice until the page has sent its request again.
 
 ## Storage
 
@@ -154,7 +174,7 @@ The Worker checks the signed token of Access on each request. It refuses every r
 
 ### 6. Check it
 
-1. Open `https://notes.example.com` on a phone. After the login with GitHub, the page says who is signed in.
+1. Open `https://notes.example.com` on a phone. After the login with GitHub, you see your notes. The menu behind the three dots says who is signed in.
 2. Open the address in a private window without a login. You see the login page and nothing of the app.
 3. Open the old `workers.dev` address of the Worker. It does not answer.
 
@@ -178,7 +198,7 @@ Look at the domain after your first two deployments, because this was read in th
 
 A page that is open on the phone can keep its live connection for a while. It cannot load or save anything after its tokens end.
 
-To sign out on the device itself, open `https://notes.example.com/cdn-cgi/access/logout`.
+To sign out on the device itself, select **Sign out** in the menu. It opens `https://notes.example.com/cdn-cgi/access/logout`.
 
 ## Programs without a browser
 

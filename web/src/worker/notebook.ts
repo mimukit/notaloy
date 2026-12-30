@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import wasm from "../../markdown/markdown.wasm";
-import type { Changes, Note, NoteList, OldVersion, Refusal, Written } from "../shared/api";
+import { type Changes, checkOf, type Note, type NoteList, type NoteSummary, type OldVersion, type Refusal, type Written } from "../shared/api";
 import { Markdown, NO_TITLE } from "../shared/markdown";
 import type { Env } from "./env";
 import { fileNames } from "./names";
@@ -60,16 +60,20 @@ export class Notebook extends DurableObject<Env> {
     return { number: this.#last, notes: this.#rows(`SELECT ${SUMMARY} FROM notes WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id`) };
   }
 
-  /** What changed after a number, with deleted notes. A number from the future comes from before an emergency restore. */
-  changes(since: number): Changes {
+  /**
+   * What changed after a number, with deleted notes. An emergency restore takes back everything in this database, so the
+   * object cannot know that there was one. The receiver finds out with `check`.
+   */
+  async changes(since: number): Promise<Changes> {
     const full = since === 0 || since > this.#last;
     const after = full ? 0 : since;
-    return {
+    const answer = {
       number: this.#last,
       full,
-      notes: this.#rows(`SELECT ${SUMMARY} FROM notes WHERE version > ? ORDER BY version`, after),
+      notes: this.#rows<NoteSummary>(`SELECT ${SUMMARY} FROM notes WHERE version > ? ORDER BY version`, after),
       removed: full ? [] : this.#rows<{ id: string }>("SELECT id FROM removed_notes WHERE version > ? ORDER BY version", after).map(({ id }) => id),
     };
+    return { ...answer, check: await checkOf(this.#rows<NoteSummary>("SELECT id, version FROM notes")) };
   }
 
   read(id: string): Note | Refusal {
@@ -178,7 +182,7 @@ export class Notebook extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     this.#alarm = null;
     const now = Date.now();
-    this.ctx.storage.transactionSync(() => {
+    this.#transaction(() => {
       for (const { id } of this.#rows<{ id: string }>("SELECT id FROM notes WHERE deleted_at <= ?", now - MONTH)) {
         this.#rows("DELETE FROM note_versions WHERE note_id = ?", id);
         this.#rows("DELETE FROM notes WHERE id = ?", id);
@@ -205,7 +209,7 @@ export class Notebook extends DurableObject<Env> {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(asked)));
     const hash = btoa(String.fromCharCode(...new Uint8Array(digest)));
     const now = Date.now();
-    const result = this.ctx.storage.transactionSync((): Written | Refusal => {
+    const result = this.#transaction((): Written | Refusal => {
       const first = this.#rows<{ asked: string; answer: string }>("SELECT asked, answer FROM answers WHERE save_id = ?", save)[0];
       if (first) return first.asked === hash ? (JSON.parse(first.answer) as Written) : { error: "save-id-used" };
       const answer = work(now);
@@ -215,6 +219,17 @@ export class Notebook extends DurableObject<Env> {
     // A delete needs an alarm in 30 days, and an answer one day later. Usually an earlier alarm is set already.
     if (this.#alarm === null || this.#alarm > now + MONTH) await this.#setAlarm();
     return result;
+  }
+
+  /** Does all of the work or nothing, also for the number of the last change. */
+  #transaction<T>(work: () => T): T {
+    const last = this.#last;
+    try {
+      return this.ctx.storage.transactionSync(work);
+    } catch (error) {
+      this.#last = last;
+      throw error;
+    }
   }
 
   /** Sets the alarm for the oldest thing that must go. Answers wait one more day, so that one alarm removes many. */
@@ -268,7 +283,8 @@ export class Notebook extends DurableObject<Env> {
   #keep(id: string, now: number, pause = 0): void {
     if (pause) {
       const newest = this.#rows<{ kept: number }>("SELECT kept_at AS kept FROM note_versions WHERE note_id = ? ORDER BY version DESC LIMIT 1", id)[0];
-      if (newest && now - newest.kept <= pause) return;
+      // When the clock went back, the time since then is not known.
+      if (newest && now >= newest.kept && now - newest.kept <= pause) return;
     }
     // The same text can be there already, for example after a delete and its undo.
     this.#rows(

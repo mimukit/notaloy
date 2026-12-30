@@ -4,6 +4,7 @@ import { unzipSync } from "fflate";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Written } from "../src/shared/api";
 import { fileNames, slug } from "../src/worker/names";
+import { parts } from "../src/worker/zip";
 import { DEVICE } from "./access";
 import { ask } from "./ask";
 
@@ -76,6 +77,13 @@ test("the zip has the checksum and the time of each file", async () => {
 
 test("a zip without notes is a good zip", async () => {
   expect(unzipSync(await download())).toEqual({});
+});
+
+test("a zip has at most 65,534 files, because the next number means another format", () => {
+  const files = (count: number) => Array.from({ length: count }, (_, i) => ({ name: `${i}`, time: 0, data: new Uint8Array() }));
+  const end = [...parts(files(65_534))].at(-1)!;
+  expect(new DataView(end.buffer).getUint16(10, true)).toBe(65_534);
+  expect(() => [...parts(files(65_535))]).toThrow("too much for one zip file");
 });
 
 test.each([

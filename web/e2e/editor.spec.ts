@@ -34,6 +34,13 @@ test("the arrow keys move from line to line and show the marks there", async ({ 
   expect(await textOf(page)).toBe("# One\n**two**!\n_three_");
 });
 
+test("fast keys around Enter are all there", async ({ page }) => {
+  await openNote(page, "");
+  await cursorAfter(page, "");
+  await page.keyboard.type("one\ntwo\n\nthree");
+  expect(await textOf(page)).toBe("one\ntwo\n\nthree");
+});
+
 test("a code block shows its fences as a whole, and follows a changed fence", async ({ page }) => {
   await openNote(page, "a\n```\n**b**\nc\n```\n**d**\n");
   await expect(page.locator(".cm-line")).toHaveText(["a", "", "**b**", "c", "", "d", ""]);

@@ -1,0 +1,116 @@
+import type { Markdown } from "../shared/markdown.ts";
+import { byId, make } from "./dom.ts";
+import { createEditor, type Editor } from "./editor.ts";
+import type { Draft, Trouble } from "./outbox.ts";
+import { SIGN_IN } from "./server.ts";
+
+const KEPT = "The text is kept in this browser.";
+const STATES: Record<"saved" | "sending" | Trouble, string> = {
+  saved: "Saved",
+  sending: "Sending…",
+  offline: `Not sent. ${KEPT}`,
+  failed: `Not sent. ${KEPT}`,
+  "signed-out": "Not sent. ",
+  "too-large": "Not sent. This note is larger than 1 MB.",
+  "not-unicode": "Not sent. The text has a broken character.",
+  refused: `Not sent. The server refused it. ${KEPT}`,
+};
+
+/** The editor with what is above it: the conflict and the state of the save. */
+export class NoteScreen {
+  draft: Draft | null = null;
+  #editor: Editor | null = null;
+  #shown = "";
+
+  constructor(
+    readonly markdown: Markdown,
+    /** Whether the other note of a conflict can be opened. */
+    readonly exists: (id: string) => boolean,
+  ) {
+    // The space below the text belongs to the note.
+    byId("text").addEventListener("mousedown", (event) => {
+      if (event.target !== event.currentTarget || !this.#editor) return;
+      event.preventDefault();
+      const { view } = this.#editor;
+      view.focus();
+      view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });
+    });
+    // Safari on a phone does not make the page smaller when the keyboard opens. The cursor must stay above it.
+    window.visualViewport?.addEventListener("resize", () => {
+      const view = this.#editor?.view;
+      if (view?.hasFocus) view.dispatch({ scrollIntoView: true });
+    });
+  }
+
+  open(draft: Draft): void {
+    this.close();
+    this.draft = draft;
+    draft.open = true;
+    const editor = createEditor({
+      parent: byId("text"),
+      markdown: this.markdown,
+      text: draft.text,
+      onChange: () => draft.edit(editor.text()),
+    });
+    this.#editor = editor;
+    this.#shown = "";
+    byId("alarm").textContent = "";
+    this.showState();
+  }
+
+  close(): void {
+    const { draft } = this;
+    if (!draft) return;
+    this.draft = null;
+    this.#editor?.view.destroy();
+    this.#editor = null;
+    if (draft.unsent) void draft.send();
+    draft.close();
+  }
+
+  focus(): void {
+    this.#editor?.view.focus();
+  }
+
+  /** Shows a newer text of the server, but only when there is no unsent text here. */
+  follow(note: { version: number; text: string }): void {
+    const same = this.draft?.text === note.text;
+    if (this.draft?.follow(note) && !same) this.#editor?.load(note.text);
+  }
+
+  title(): string {
+    return this.markdown.title(this.draft?.text ?? "");
+  }
+
+  showState(): void {
+    const { draft } = this;
+    if (!draft) return;
+    const conflict = draft.conflictOf !== null && this.exists(draft.conflictOf) ? draft.conflictOf : "";
+    const line = byId("conflict");
+    if ((line.dataset.of ?? "") !== conflict) {
+      line.dataset.of = conflict;
+      line.replaceChildren(
+        ...(conflict
+          ? ["This note also changed on another device. You are typing in a copy. ", make("a", { href: `#${conflict}` }, "Open the other version")]
+          : []),
+      );
+    }
+    const { broken } = draft;
+    const state = draft.id === null && !draft.unsent ? "new" : draft.state;
+    if (state + broken === this.#shown) return;
+    this.#shown = state + broken;
+    const text = broken ? "Not sent, and not kept in this browser. Leave the page open. " : state === "new" ? "" : STATES[state];
+    const bad = broken || !["new", "saved", "sending"].includes(state);
+    const element = byId("state");
+    element.toggleAttribute("data-bad", bad);
+    element.replaceChildren(text);
+    if (state === "signed-out") {
+      // Only this page has a text that the browser cannot keep, so the login gets a tab of its own.
+      const place = broken ? { target: "_blank", rel: "noopener noreferrer" } : {};
+      element.append(make("a", { href: SIGN_IN, ...place }, "Sign in again"), broken ? "" : `. ${KEPT}`);
+    }
+    // A screen reader hears only of a problem and of its end, and not of every save.
+    if (bad) byId("alarm").textContent = element.textContent;
+    else if (state === "saved" && byId("alarm").textContent) byId("alarm").textContent = "Saved";
+  }
+}

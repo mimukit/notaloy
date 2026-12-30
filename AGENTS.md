@@ -63,16 +63,23 @@ The app must stay at or below 15 MB physical footprint after 5 minutes hidden, w
 | `src/worker/names.ts`, `zip.ts` | The file names of notes, and the download |
 | `src/shared/api.ts` | The types that the page and the Worker share |
 | `src/shared/markdown.ts` | Calls the compiled Markdown rules. Works in the page and in the Worker |
+| `src/page/main.ts` | What each address shows, and what each button does |
+| `src/page/outbox.ts` | Brings typed text to the server and loses none. Knows neither the page nor the browser |
+| `src/page/store.ts`, `server.ts` | IndexedDB and Web Locks, and the requests with the meaning of each answer |
+| `src/page/note.ts`, `list.ts`, `history.ts` | The three screens |
 | `src/page/editor.ts`, `marks.ts`, `line-endings.ts` | The editor, its hidden marks, and the line breaks of the note |
-| `src/page/style.css`, `editor.css` | The look, from `native/theme.m` |
+| `src/page/style.css`, `screens.css`, `editor.css` | The look, from `native/theme.m` |
 | `markdown/` | Made by `scripts/wasm.sh`. Do not edit it |
-| `test/`, `e2e/` | Vitest in the Workers runtime, and Playwright |
+| `test/`, `e2e/` | Vitest in the Workers runtime, and Playwright. `test/browser.ts` has false tabs, a false server and crashes for the outbox |
 | `e2e/local.ts` | Runs the Worker locally behind a test login |
 
 - `web/` uses nothing outside `web/` when it is built or runs.
 - The Worker sees every request before a file is served, and refuses it without a valid login. Never add a way around the login, also not for development.
 - `web/README.md` describes the API and how the server treats conflicts, repeated saves and deleted notes. Update it with the code.
 - Every write goes through `#once` in `notebook.ts`, which makes it safe to repeat. A refusal is a returned value and not an error, because the text of an error can reach a log.
+- Typed text goes only through a `Draft` of `outbox.ts`, also the text of an uploaded file. The browser keeps note text only while the server may not have it.
+- An answer of the server never touches the editor while there is unsent text, so the cursor and the undo steps stay.
+- A test in `e2e/` makes its own notes with `newTitle()`, because all tests share one server. It moves the clock of the page and does not wait.
 - Note text never becomes HTML. The content security policy blocks it too.
 - Do not change the decorations of the editor while an input method composes.
 
