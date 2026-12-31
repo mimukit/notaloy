@@ -100,7 +100,7 @@ Rejected:
 
 Done when: the decisions table names the approved mockups and the approval date.
 
-### Phase 2: Trial of the editor and the WebAssembly file (#2)
+### Phase 2: Trial of the editor and the WebAssembly file (#2) (built 2026-12-31)
 
 Attended: the owner types Bangla on a real Android phone and on the Mac.
 
@@ -112,7 +112,7 @@ Attended: the owner types Bangla on a real Android phone and on the Mac.
 
 Done when: the decisions table records the editor and the Markdown method, the owner has typed জ্ঞ, ক্ষ and স্ত্র on both devices with no lost letter, and the throwaway page is deleted.
 
-### Phase 3: Empty Worker behind the login (#2)
+### Phase 3: Empty Worker behind the login (#2) (built 2026-12-31)
 
 Attended: the owner signs in to Cloudflare, sets the Access rule and approves the deployment.
 
@@ -124,7 +124,7 @@ Attended: the owner signs in to Cloudflare, sets the Access rule and approves th
 
 Done when: the owner signs in from a phone and sees the page, a request without a login gets no page and no API answer, the `workers.dev` address does not answer, a WebSocket connects through Access, and the repo's done-gate passes.
 
-### Phase 4: Notes in the Durable Object (#2)
+### Phase 4: Notes in the Durable Object (#2) (built 2026-12-31)
 
 - Create the tables, with numbered schema changes that run when the object starts.
 - Build the API: list, read, create, save, delete, and changes since a number.
@@ -134,7 +134,7 @@ Done when: the owner signs in from a phone and sees the page, a request without 
 
 Done when: the repo's done-gate passes with tests that show these results: two saves from the same version keep both texts, a repeated save makes no conflict copy, a restore changes one note and no other, version 51 removes the oldest version, and the zip holds the same bytes that were saved.
 
-### Phase 5: Web app (#2)
+### Phase 5: Web app (#2) (built 2026-12-31)
 
 - Build the list and the editor from the approved mockups, for phone and desktop.
 - Add create, edit, delete, history, restore, upload of `.md` files and download.
@@ -145,7 +145,7 @@ Done when: the repo's done-gate passes with tests that show these results: two s
 
 Done when: the repo's done-gate passes with browser tests that show these results: a note created on a phone-size page opens on a desktop-size page, text typed without a connection arrives after it returns, and each screen matches the approved mockup with the corrections in the decisions table.
 
-### Phase 6: Search and live updates (#2)
+### Phase 6: Search and live updates (#2) (built 2026-12-31)
 
 - Add search with the word rules from the decisions table.
 - Add WebSockets with the Hibernation API. A change on one page appears on another open page, but never replaces text that is not sent yet.
@@ -178,7 +178,7 @@ This phase starts only after step 2 of plan 0002 is built: multiple notes, folde
 
 Done when: the repo's done-gate passes, a note goes from the Mac to the browser and back unchanged byte for byte, a change on both sides keeps both texts, the app still works without a connection, and the median after 5 minutes hidden is at or below 15 MB with sync on.
 
-### Phase 9: Deployment by other people (#2)
+### Phase 9: Deployment by other people (#2) (built 2026-12-31)
 
 Attended: the owner tests the deploy button with a separate Cloudflare account on the free plan.
 
