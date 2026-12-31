@@ -1,0 +1,228 @@
+/* The note, as native/layout.m draws it. */
+.cm-editor.cm-focused {
+  outline: none;
+}
+
+.cm-editor .cm-scroller {
+  font: inherit;
+  /* The marks of a heading hang in the margin. */
+  overflow: visible;
+}
+
+.cm-editor .cm-content {
+  padding: 0;
+  caret-color: var(--accent);
+}
+
+.cm-editor ::selection {
+  background: var(--selection);
+}
+
+.cm-editor .cm-line {
+  padding: 0;
+}
+
+.nt-mark,
+.nt-marker,
+.nt-hash,
+.nt-done {
+  color: var(--dim);
+}
+
+.nt-bold {
+  font-weight: 600;
+}
+
+.nt-italic {
+  font-style: italic;
+}
+
+.nt-link {
+  color: var(--accent);
+}
+
+.nt-code {
+  padding: 2px 4px;
+  border-radius: 4px;
+  font: 0.867em/1 var(--mono);
+  background: var(--code-back);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* Headings */
+.cm-editor .nt-heading {
+  color: var(--heading);
+  font-weight: 600;
+  padding-top: 4px;
+}
+
+.cm-editor .nt-h1 {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 40px;
+  padding-top: 8px;
+}
+
+.cm-editor .nt-h2 {
+  font-size: 20px;
+  line-height: 31px;
+  padding-top: 8px;
+}
+
+.cm-editor .nt-h3 {
+  font-size: 17px;
+  line-height: 27px;
+  padding-top: 5px;
+}
+
+.nt-heading .nt-bold {
+  font-weight: 700;
+}
+
+/* Ends where the text starts, so that the text stays where it is. */
+.nt-hash {
+  display: inline-block;
+  width: 6em;
+  margin-left: -6em;
+  text-align: right;
+}
+
+/* These are wider than the margin, so they move the text. */
+:is(.nt-h4, .nt-h5, .nt-h6) .nt-hash {
+  display: inline;
+  margin: 0;
+}
+
+@media (width < 480px) {
+  .nt-hash {
+    display: inline;
+    margin: 0;
+  }
+}
+
+/* Lists and quotes: the marker has its own column, and wrapped lines start below the text. */
+.cm-editor .nt-list,
+.cm-editor .nt-quote {
+  --column: 20px;
+  --lead: calc(var(--level, 0) * 22px);
+  padding-left: calc(var(--lead) + var(--column));
+  text-indent: calc(-1 * (var(--lead) + var(--column)));
+}
+
+.cm-editor .nt-task {
+  --column: 28px;
+}
+
+.nt-lead,
+.nt-marker {
+  display: inline-block;
+  /* Never higher than the line */
+  line-height: 1;
+  text-indent: 0;
+}
+
+.nt-lead {
+  width: var(--lead);
+  tab-size: 1;
+}
+
+.nt-marker {
+  min-width: var(--column);
+}
+
+.nt-number {
+  color: inherit;
+}
+
+/* Small, so that a raw `- [x] ` fits in the column of the checkbox. */
+.nt-task .nt-marker {
+  font-size: 13px;
+}
+
+.nt-box {
+  display: inline-block;
+  position: relative;
+  box-sizing: border-box;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--dim);
+  border-radius: 4.5px;
+  vertical-align: -2.5px;
+  cursor: default;
+}
+
+/* A larger area for a finger */
+.nt-box::before {
+  content: "";
+  position: absolute;
+  inset: -4px -14.5px;
+}
+
+.nt-box[aria-checked="true"] {
+  border: 0;
+  background: var(--accent);
+}
+
+.nt-box[aria-checked="true"]::after {
+  content: "";
+  position: absolute;
+  left: 4.6px;
+  top: 1.9px;
+  width: 4px;
+  height: 7px;
+  border: solid var(--back);
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(42deg);
+}
+
+.cm-editor .nt-quote {
+  --column: 18px;
+  position: relative;
+}
+
+.cm-editor .nt-quote:not(.nt-shown) {
+  text-indent: 0;
+}
+
+.nt-quote::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--dim);
+  opacity: 0.55;
+}
+
+.nt-quote.nt-first::before {
+  top: 2px;
+  border-radius: 1.5px 1.5px 0 0;
+}
+
+.nt-quote.nt-last::before {
+  bottom: 2px;
+  border-radius: 0 0 1.5px 1.5px;
+}
+
+.nt-quote.nt-first.nt-last::before {
+  border-radius: 1.5px;
+}
+
+/* Fenced code */
+.cm-editor .nt-code-line {
+  padding: 0 14px;
+  font: 13px/20px var(--mono);
+  background: var(--code-back);
+}
+
+.nt-code-line.nt-first {
+  border-radius: 7px 7px 0 0;
+}
+
+.nt-code-line.nt-last {
+  border-radius: 0 0 7px 7px;
+}
+
+.nt-code-line.nt-first.nt-last {
+  border-radius: 7px;
+}

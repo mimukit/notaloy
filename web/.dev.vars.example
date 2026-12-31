@@ -1,0 +1,3 @@
+# The password of the built-in login, with at least 15 characters.
+# Leave it empty when you use Cloudflare Access. Never put a real password into this file.
+APP_PASSWORD=""

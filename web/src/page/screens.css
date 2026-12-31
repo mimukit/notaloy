@@ -1,0 +1,660 @@
+/* What is around the note: header, panel, list, menu and history. */
+[hidden] {
+  display: none !important;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: default;
+}
+
+a {
+  color: var(--accent);
+}
+
+.link {
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
+/* Header: the title is in the middle of the window, however many icons are beside it. */
+header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--header);
+  padding: 0 6px;
+  background: var(--back);
+}
+
+h1 {
+  flex: 1;
+  order: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 23px;
+  color: var(--dim);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--dim);
+}
+
+.icon svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.icon .dots {
+  stroke-width: 2.4;
+}
+
+.icon:hover {
+  color: var(--text);
+}
+
+#new,
+#all {
+  order: 2;
+}
+
+/* As many icons on the left as on the right */
+header[data-right="2"] h1 {
+  margin-left: 44px;
+}
+
+header[data-right="0"] h1 {
+  margin-right: 44px;
+}
+
+/* Messages are plain text. */
+#notice,
+#danger,
+#conflict {
+  margin: 0;
+}
+
+#notice,
+#danger {
+  box-sizing: border-box;
+  max-width: calc(var(--text-width) + 2 * var(--margin));
+  margin: 0 auto;
+  padding: 0 var(--margin);
+  /* A file can have a long name without a space. */
+  overflow-wrap: anywhere;
+}
+
+#notice:not(:empty),
+#danger:not(:empty),
+#conflict:not(:empty) {
+  padding-top: 4px;
+  padding-bottom: 8px;
+}
+
+#notice a,
+#notice button,
+#conflict :is(a, button) {
+  display: inline-block;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+/* This line is always there, so that the text of the note does not move. */
+#state {
+  position: sticky;
+  top: var(--header);
+  z-index: 1;
+  overflow: hidden;
+  height: 23px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 23px;
+  color: var(--dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--back);
+}
+
+/* A problem must be readable to its end, with its link, also when it needs two lines on a phone. */
+#state[data-bad] {
+  height: auto;
+  min-height: 23px;
+  color: var(--text);
+  white-space: normal;
+}
+
+/* Only for a screen reader */
+#alarm {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+#text {
+  /* A click below the text puts the cursor at its end, and the last line can move up. */
+  cursor: text;
+  min-height: calc(100dvh - var(--header) - 23px);
+  padding-bottom: 30dvh;
+  box-sizing: border-box;
+}
+
+/* The list, on a phone as a screen and on a desktop in the panel */
+#search {
+  display: flex;
+  position: relative;
+}
+
+#search svg {
+  position: absolute;
+  top: 50%;
+  left: 11px;
+  width: 15px;
+  height: 15px;
+  margin-top: -7.5px;
+  fill: none;
+  stroke: var(--dim);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+#search input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  padding: 0 12px 0 35px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--code-back);
+  appearance: none;
+}
+
+#search input::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+
+#search input:focus-visible {
+  outline: none;
+  border-color: var(--dim);
+}
+
+#rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--selection);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.row strong,
+.row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row strong {
+  font-weight: 600;
+  color: var(--heading);
+}
+
+.row span,
+.row time {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dim);
+}
+
+.row time {
+  line-height: inherit;
+}
+
+.row .link {
+  grid-row: 1 / 3;
+  grid-column: 2;
+  align-self: stretch;
+  padding: 0 4px;
+}
+
+.row span {
+  grid-row: 2;
+  min-height: 20px;
+}
+
+.row:not(:has(.link)) span {
+  grid-column: 1 / 3;
+}
+
+#empty {
+  margin: 0;
+  color: var(--dim);
+}
+
+#empty:not(:empty) {
+  padding: 12px 4px;
+}
+
+#end {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 4px;
+  color: var(--accent);
+}
+
+/* The panel. The page behind it stays as it is. */
+#panel {
+  box-sizing: border-box;
+  width: min(420px, 100vw - 32px);
+  max-height: min(560px, 100dvh - 2 * var(--header) - 16px);
+  /* In the middle of the window, right below the header */
+  margin: calc(var(--header) + 4px) auto auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--selection);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--back);
+}
+
+#panel[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#panel::backdrop {
+  background: none;
+}
+
+#finder {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+#panel #search {
+  flex: none;
+  margin: 12px 16px 8px;
+}
+
+#panel #heading {
+  flex: none;
+  margin: 12px 20px 8px;
+}
+
+#panel #search input {
+  height: 34px;
+  border-color: var(--selection);
+  background: none;
+}
+
+#panel #search input:focus-visible {
+  border-color: var(--dim);
+}
+
+#panel #scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+#panel .row {
+  padding: 7px 20px;
+}
+
+#panel #rows li:last-child .row {
+  border-bottom-color: transparent;
+}
+
+#panel #empty:not(:empty),
+#panel #end {
+  padding-inline: 20px;
+}
+
+#panel #end {
+  border-top: 1px solid var(--selection);
+}
+
+#heading {
+  font-weight: 600;
+}
+
+/* On a phone the header says it. */
+#list #heading {
+  display: none;
+}
+
+#panel :focus-visible {
+  border-radius: 0;
+}
+
+#panel #search input:focus-visible {
+  border-radius: 7px;
+}
+
+/* The secondary grey has too little contrast on this colour. */
+.row[aria-current],
+#panel a.row:focus-visible,
+#panel a.row:hover {
+  outline: none;
+  background: var(--selection);
+}
+
+.row[aria-current] :is(span, time),
+#panel a.row:is(:focus-visible, :hover) :is(span, time) {
+  color: var(--text);
+}
+
+/* The open note and the row with the focus must differ. */
+#panel a.row:focus-visible {
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+/* The menu */
+#menu {
+  inset: calc(var(--header) + 4px) auto auto 12px;
+  min-width: 190px;
+  margin: 0;
+  padding: 4px 0;
+  border: 1px solid var(--selection);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--back);
+}
+
+#menu button {
+  display: block;
+  width: 100%;
+  padding: 5px 16px;
+}
+
+#menu button:is(:hover, :focus-visible) {
+  outline: none;
+  border-radius: 0;
+  background: var(--selection);
+}
+
+#menu button:focus-visible {
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+/* On the list there is nothing above the upload. */
+#menu button:not([hidden]) + [data-do="upload"],
+#menu [data-do="sign-out"] {
+  border-top: 1px solid var(--selection);
+}
+
+/* The sign-ins and tokens */
+#logins {
+  box-sizing: border-box;
+  width: min(420px, 100vw - 32px);
+  max-height: calc(100dvh - 2 * var(--header));
+  padding: 16px 20px 8px;
+  border: 1px solid var(--selection);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--back);
+}
+
+#logins::backdrop {
+  background: rgb(0 0 0 / 25%);
+}
+
+#logins h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--heading);
+}
+
+#logins ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#logins .row {
+  padding-inline: 0;
+}
+
+#logins > .link {
+  display: block;
+  min-height: 44px;
+}
+
+#logins li:not(.row) {
+  padding: 8px 0;
+  color: var(--dim);
+}
+
+#new-token,
+#made {
+  display: flex;
+  gap: 12px;
+  margin: 8px 0;
+}
+
+#logins input {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--dim);
+  border-radius: 7px;
+  background: none;
+}
+
+#logins input::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+
+#logins-status,
+#tokens-stay {
+  margin: 0;
+}
+
+#tokens-stay {
+  margin-bottom: 16px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dim);
+}
+
+#visitor {
+  max-width: 220px;
+  margin: 0;
+  padding: 0 16px 5px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--dim);
+  text-overflow: ellipsis;
+}
+
+/* History */
+#versions {
+  position: sticky;
+  top: var(--header);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--selection);
+  background: var(--back);
+}
+
+#times {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--selection) transparent;
+}
+
+#times button {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 13px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+#times button:first-child {
+  margin-left: -8px;
+}
+
+#times button:hover {
+  color: var(--text);
+}
+
+#times button[aria-selected="true"] {
+  position: relative;
+  z-index: 0;
+  color: var(--heading);
+}
+
+#times button[aria-selected="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 4px;
+  background: var(--selection);
+}
+
+#restore {
+  flex: none;
+  font-size: 13px;
+}
+
+/* It keeps its place, so that the row does not move. */
+#restore.away {
+  visibility: hidden;
+}
+
+#old .cm-content {
+  caret-color: transparent;
+}
+
+@media (width < 480px) {
+  h1 {
+    font-size: 15px;
+  }
+
+  /* The whole width is for the row, and the restore has its own line. */
+  #versions {
+    display: block;
+  }
+
+  #times {
+    padding: 0;
+  }
+
+  /* The finger gets more room than the eye sees. */
+  #times button {
+    min-height: 44px;
+    font-size: 15px;
+  }
+
+  #times button[aria-selected="true"]::before {
+    inset: 8px 0;
+  }
+
+  #list #end {
+    margin-top: 8px;
+  }
+
+  #restore {
+    display: block;
+    height: 44px;
+    font-size: 15px;
+  }
+
+  #restore.away {
+    display: none;
+  }
+
+  #menu button {
+    min-height: 44px;
+  }
+
+  #notice :is(a, button),
+  #conflict :is(a, button) {
+    display: block;
+    padding: 10px 0;
+  }
+
+  .row .link {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #panel[open],
+  #menu:popover-open {
+    animation: appear 0.13s ease-out;
+  }
+
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+}

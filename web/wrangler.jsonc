@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "notaloy",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-17",
+  // Both addresses would go around the login rule of the app's own domain.
+  "workers_dev": false,
+  "preview_urls": false,
+  // The domain, TEAM_DOMAIN and POLICY_AUD are set in the dashboard. Without `routes` here, a deployment leaves the
+  // domain alone, and with `keep_vars` it leaves the variables alone.
+  "keep_vars": true,
+  "send_metrics": false,
+  "assets": {
+    "directory": "dist",
+    "binding": "ASSETS",
+    // Every request passes the login check first, also one for a file.
+    "run_worker_first": true
+  },
+  "durable_objects": { "bindings": [{ "name": "NOTEBOOK", "class_name": "Notebook" }] },
+  "exports": { "Notebook": { "type": "durable-object", "storage": "sqlite" } }
+}

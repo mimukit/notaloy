@@ -1,0 +1,112 @@
+[
+{"name":"sample.md","title":"Weekend notes","words":177,"paragraphs":[
+{"text":"# Weekend notes\n","inCode":false,"line":1,"flags":[1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"\n","inCode":false,"line":0,"flags":[0],"addresses":[]},
+{"text":"A quick page for **bold ideas**, *half-finished thoughts* and `inline code`. The full guide is at [the Markdown site](https://commonmark.org/help/).\n","inCode":false,"line":0,"flags":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,2,2,2,2,2,2,2,2,2,2,1,1,0,0,1,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,1,0,0,0,0,0,1,8,8,8,8,8,8,8,8,8,8,8,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0],"addresses":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],[118,28],null,null]},
+{"text":"\n","inCode":false,"line":0,"flags":[0],"addresses":[]},
+{"text":"## To do\n","inCode":false,"line":2,"flags":[1,1,1,0,0,0,0,0,0],"addresses":[]},
+{"text":"\n","inCode":false,"line":0,"flags":[0],"addresses":[]},
+{"text":"- [ ] Draft the outline\n","inCode":false,"line":8,"flags":[1,1,512,1,1,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"- [x] Book the **train** tickets\n","inCode":false,"line":9,"flags":[1,1,512,1,1,128,32,32,32,32,32,32,32,32,32,33,33,34,34,34,34,34,33,33,32,32,32,32,32,32,32,32,0],"addresses":[]},
+{"text":"- [ ] Call the workshop\n","inCode":false,"line":8,"flags":[1,1,512,1,1,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"  - [ ] Ask about Friday\n","inCode":false,"line":264,"flags":[64,64,1,1,512,1,1,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"  - [x] Confirm the address\n","inCode":false,"line":265,"flags":[64,64,1,1,512,1,1,128,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,0],"addresses":[]},
+{"text":"\n","inCode":false,"line":0,"flags":[0],"addresses":[]},
+{"text":"### Packing list\n","inCode":false,"line":3,"flags":[1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"\n","inCode":false,"line":0,"flags":[0],"addresses":[]},
+{"text":"- Notebook and two pens\n","inCode":false,"line":7,"flags":[256,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"- Camera\n","inCode":false,"line":7,"flags":[256,128,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"  - Spare battery\n","inCode":false,"line":263,"flags":[64,64,256,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"  - 35 mm lens\n","inCode":false,"line":263,"flags":[64,64,256,128,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"- Rain jacket, because the forecast changes every hour and the last trip ended with everyone soaked\n","inCode":false,"line":7,"flags":[256,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"\n","inCode":false,"line":0,"flags":[0],"addresses":[]},
+{"text":"1. Pack the bag\n","inCode":false,"line":7,"flags":[0,0,128,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"2. Charge the phone\n","inCode":false,"line":7,"flags":[0,0,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"\n","inCode":false,"line":0,"flags":[0],"addresses":[]},
+{"text":"> Write it down first. Decide later\n","inCode":false,"line":10,"flags":[1,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"> whether it was worth writing.\n","inCode":false,"line":10,"flags":[1,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"\n","inCode":false,"line":0,"flags":[0],"addresses":[]},
+{"text":"```\n","inCode":false,"line":12,"flags":[1,1,1,0],"addresses":[]},
+{"text":"$ blood build --release\n","inCode":true,"line":11,"flags":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"ok: built quicknote.main\n","inCode":true,"line":11,"flags":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"```\n","inCode":true,"line":13,"flags":[1,1,1,0],"addresses":[]},
+{"text":"\n","inCode":false,"line":0,"flags":[0],"addresses":[]},
+{"text":"## আজকের **নোট**\n","inCode":false,"line":2,"flags":[1,1,1,0,0,0,0,0,0,1,1,2,2,2,1,1,0],"addresses":[]},
+{"text":"\n","inCode":false,"line":0,"flags":[0],"addresses":[]},
+{"text":"আমি বাংলায় লিখি, ক্ষ, জ্ঞ, স্ত্র। এই লাইনে **মোটা লেখা** এবং `code` একসাথে আছে।\n","inCode":false,"line":0,"flags":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,2,2,2,2,2,2,2,2,2,1,1,0,0,0,0,0,1,8,8,8,8,1,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"\n","inCode":false,"line":0,"flags":[0],"addresses":[]},
+{"text":"A long paragraph shows how the text wraps. Good notes do not need many controls. They need a calm surface, a readable size and enough space around the words, so that the eye finds the next line without effort. When the window is wide, the column stops growing and stays in the centre, because very long lines are hard to follow from one end to the other.\n","inCode":false,"line":0,"flags":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"","inCode":false,"line":0,"flags":[],"addresses":[]}
+]},
+{"name":"bangla","title":"আজকের নোট","words":13,"paragraphs":[
+{"text":"# আজকের *নোট*\n","inCode":false,"line":1,"flags":[1,1,0,0,0,0,0,0,1,4,4,4,1,0],"addresses":[]},
+{"text":"\n","inCode":false,"line":0,"flags":[0],"addresses":[]},
+{"text":"জ্ঞ ক্ষ স্ত্র **জ্ঞান** _ক্ষমা_ `স্ত্রী`\n","inCode":false,"line":0,"flags":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,2,2,2,2,2,1,1,0,1,4,4,4,4,4,1,0,1,8,8,8,8,8,8,1,0],"addresses":[]},
+{"text":"- [ ] **ক্ষ** লিখি\n","inCode":false,"line":8,"flags":[1,1,512,1,1,128,1,1,2,2,2,1,1,0,0,0,0,0,0],"addresses":[]},
+{"text":"1. বাংলা [সাইট](https://example.com/বাংলা)\n","inCode":false,"line":7,"flags":[0,0,128,0,0,0,0,0,0,1,16,16,16,16,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0],"addresses":[null,null,null,null,null,null,null,null,null,[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],[16,25],null]},
+{"text":"","inCode":false,"line":0,"flags":[],"addresses":[]}
+]},
+{"name":"emoji","title":"👩‍👩‍👧 family 🇧🇩","words":9,"paragraphs":[
+{"text":"## 👩‍👩‍👧 **family** 🇧🇩\n","inCode":false,"line":2,"flags":[1,1,1,0,0,0,0,0,0,0,0,0,1,1,2,2,2,2,2,2,1,1,0,0,0,0,0,0],"addresses":[]},
+{"text":"\n","inCode":false,"line":0,"flags":[0],"addresses":[]},
+{"text":"- [x] done 🎉 *yes*\n","inCode":false,"line":9,"flags":[1,1,512,1,1,128,32,32,32,32,32,32,32,32,33,36,36,36,33,0],"addresses":[]},
+{"text":"> 🙂 [🙂](http://example.com/🙂)\n","inCode":false,"line":10,"flags":[1,128,0,0,0,1,16,16,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0],"addresses":[null,null,null,null,null,[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],[10,21],null]},
+{"text":"","inCode":false,"line":0,"flags":[],"addresses":[]}
+]},
+{"name":"nested","title":"a","words":16,"paragraphs":[
+{"text":"- a\n","inCode":false,"line":7,"flags":[256,128,0,0],"addresses":[]},
+{"text":"  - b\n","inCode":false,"line":263,"flags":[64,64,256,128,0,0],"addresses":[]},
+{"text":"    - [ ] c\n","inCode":false,"line":520,"flags":[64,64,64,64,1,1,512,1,1,128,0,0],"addresses":[]},
+{"text":"      - [X] d **e**\n","inCode":false,"line":777,"flags":[64,64,64,64,64,64,1,1,512,1,1,128,32,32,33,33,34,33,33,0],"addresses":[]},
+{"text":"\t- tab\n","inCode":false,"line":263,"flags":[64,256,128,0,0,0,0],"addresses":[]},
+{"text":"\t\t1. two tabs\n","inCode":false,"line":519,"flags":[64,64,0,0,128,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"   * three spaces\n","inCode":false,"line":263,"flags":[64,64,64,256,128,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"+ plus\n","inCode":false,"line":7,"flags":[256,128,0,0,0,0,0],"addresses":[]},
+{"text":"12. twelve\n","inCode":false,"line":7,"flags":[0,0,0,128,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"-no\n","inCode":false,"line":0,"flags":[0,0,0,0],"addresses":[]},
+{"text":"- \n","inCode":false,"line":7,"flags":[256,128,0],"addresses":[]},
+{"text":"- [ ]\n","inCode":false,"line":7,"flags":[256,128,0,0,0,0],"addresses":[]},
+{"text":"- [ ] \n","inCode":false,"line":8,"flags":[1,1,512,1,1,128,0],"addresses":[]},
+{"text":"","inCode":false,"line":0,"flags":[],"addresses":[]}
+]},
+{"name":"inline","title":"both a b c d e snake_case_word 2 * 3 * 4 a ` b `open","words":23,"paragraphs":[
+{"text":"***both*** **a *b* c** __d__ _e_ snake_case_word 2 * 3 * 4 ``a ` b`` `open\n","inCode":false,"line":0,"flags":[1,1,3,6,6,6,6,3,1,1,0,1,1,2,2,3,6,3,2,2,1,1,0,1,1,2,1,1,0,1,4,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,8,8,8,8,8,1,1,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"![image](https://example.com/a.png) [a](ftp://example.com) [b](HTTPS://example.com) [c]() [d](x y)\n","inCode":false,"line":0,"flags":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,16,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,1,16,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],[63,19],null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]},
+{"text":"**[bold link](https://example.com)** and `**code**`\n","inCode":false,"line":0,"flags":[1,1,3,18,18,18,18,18,18,18,18,18,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,1,1,0,0,0,0,0,1,8,8,8,8,8,8,8,8,1,0],"addresses":[null,null,[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],[14,19],null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]},
+{"text":"","inCode":false,"line":0,"flags":[],"addresses":[]}
+]},
+{"name":"blocks","title":"Three","words":18,"paragraphs":[
+{"text":"Text\n","inCode":false,"line":0,"flags":[0,0,0,0,0],"addresses":[]},
+{"text":"### Three\n","inCode":false,"line":3,"flags":[1,1,1,1,0,0,0,0,0,0],"addresses":[]},
+{"text":"#Not\n","inCode":false,"line":0,"flags":[0,0,0,0,0],"addresses":[]},
+{"text":"####### seven\n","inCode":false,"line":0,"flags":[0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":">quote\n","inCode":false,"line":0,"flags":[0,0,0,0,0,0,0],"addresses":[]},
+{"text":"> *quote*\n","inCode":false,"line":10,"flags":[1,128,1,4,4,4,4,4,1,0],"addresses":[]},
+{"text":"```js\n","inCode":false,"line":12,"flags":[1,1,1,1,1,0],"addresses":[]},
+{"text":"# not a heading\n","inCode":true,"line":11,"flags":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"- [ ] not a task\n","inCode":true,"line":11,"flags":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"```\n","inCode":true,"line":13,"flags":[1,1,1,0],"addresses":[]},
+{"text":"after\n","inCode":false,"line":0,"flags":[0,0,0,0,0,0],"addresses":[]},
+{"text":"   ```\n","inCode":false,"line":12,"flags":[1,1,1,1,1,1,0],"addresses":[]},
+{"text":"open until the end\n","inCode":true,"line":11,"flags":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"","inCode":true,"line":11,"flags":[],"addresses":[]}
+]},
+{"name":"crlf","title":"Title","words":4,"paragraphs":[
+{"text":"# Title\r\n","inCode":false,"line":1,"flags":[1,1,0,0,0,0,0,0,0],"addresses":[]},
+{"text":"\r\n","inCode":false,"line":0,"flags":[0,0],"addresses":[]},
+{"text":"- [ ] one\r\n","inCode":false,"line":8,"flags":[1,1,512,1,1,128,0,0,0,0,0],"addresses":[]},
+{"text":"```\r\n","inCode":false,"line":12,"flags":[1,1,1,0,0],"addresses":[]},
+{"text":"code\r\n","inCode":true,"line":11,"flags":[0,0,0,0,0,0],"addresses":[]},
+{"text":"```\r\n","inCode":true,"line":13,"flags":[1,1,1,0,0],"addresses":[]},
+{"text":"end","inCode":false,"line":0,"flags":[0,0,0],"addresses":[]}
+]},
+{"name":"blank","title":" ","words":0,"paragraphs":[
+{"text":"\n","inCode":false,"line":0,"flags":[0],"addresses":[]},
+{"text":" \n","inCode":false,"line":0,"flags":[0,0],"addresses":[]},
+{"text":"\t\n","inCode":false,"line":0,"flags":[0,0],"addresses":[]},
+{"text":"","inCode":false,"line":0,"flags":[],"addresses":[]}
+]},
+{"name":"empty","title":"New note","words":0,"paragraphs":[
+{"text":"","inCode":false,"line":0,"flags":[],"addresses":[]}
+]}
+]

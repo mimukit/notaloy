@@ -49,6 +49,10 @@ The build has only an ad-hoc signature, for use on your own Mac. There is no dow
 
 Pass them with `open -n build/Notaloy.app --args --key M`.
 
+## Web app
+
+[web/](web/README.md) has a web app for the same kind of notes, on Cloudflare Workers. Its [guide](web/README.md#set-up-your-own-copy) shows how to set up your own copy, with a deploy button or on the command line. The Mac app does not use it yet.
+
 ## Why it uses little memory
 
 The low number comes from a restart, not from Blood. An AppKit window keeps its text layout and graphics memory after it is hidden. So Notaloy waits 60 seconds, saves the note and starts itself again without a window. The new process has only the hotkey and the menu bar icon. The next summon makes a new window and puts the text, the cursor and the scroll position back.
@@ -74,6 +78,7 @@ These numbers come from the design test, before the code moved into this reposit
 ## Test
 
 ```sh
+(cd web && pnpm install && pnpm exec playwright install chromium)    # once
 scripts/test.sh --unit    # some seconds, no windows
 scripts/test.sh           # about 3 minutes, opens windows
 scripts/measure.sh        # about 20 minutes, opens windows
