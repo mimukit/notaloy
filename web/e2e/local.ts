@@ -1,8 +1,9 @@
 // Runs the Worker on this machine with a login that works in a browser. Only for development and tests.
 //
-//   node e2e/local.ts [--port 8787] [--state DIR] [--fresh] [--built]
+//   node e2e/local.ts [--port 8787] [--state DIR] [--fresh] [--built] [--login access|password|none]
 //
-// Three servers, all on 127.0.0.1 only:
+// With `--login password` there is only the Worker with its built-in login, and the password is `local test password`.
+// With `none` it has no login, so it refuses everything. Otherwise there are three servers, all on 127.0.0.1 only:
 //   port      what a browser opens. It adds a signed Access token to each request, as Cloudflare does
 //   port + 1  the Worker itself, where a request without a token is refused
 //   port + 2  the public key of the test, in the place of Cloudflare's
@@ -23,22 +24,28 @@ const { values } = parseArgs({
     fresh: { type: "boolean", default: false },
     /** Use the page that is in dist/ already. Otherwise build it, and again after each change. */
     built: { type: "boolean", default: false },
+    login: { type: "string", default: "access" },
   },
 });
+const LOGINS: Record<string, string[]> = { access: [], password: ["--var=APP_PASSWORD:local test password"], none: [] };
+if (!LOGINS[values.login]) throw new Error("--login must be access, password or none");
+const withAccess = values.login === "access";
 const port = Number(values.port);
 const host = "127.0.0.1";
 const team = `http://${host}:${port + 2}`;
 const audience = "local-test";
 
+const workerPort = withAccess ? port + 1 : port;
+
 const { privateKey, publicKey } = await generateKeyPair("RS256");
 const key = { ...(await exportJWK(publicKey)), kid: "local", alg: "RS256", use: "sig" };
-createServer((asked, answer) => {
+const keys = createServer((asked, answer) => {
   if (asked.url === "/login") {
     answer.setHeader("Content-Type", "text/html").end(`<a href="http://localhost:${port}/local/sign-in">Sign in as you@example.com</a>`);
     return;
   }
   answer.setHeader("Content-Type", "application/json").end(JSON.stringify({ keys: [key] }));
-}).listen(port + 2, host);
+});
 
 async function signedIn(headers: IncomingHttpHeaders): Promise<IncomingHttpHeaders> {
   const token = await new SignJWT({ email: "you@example.com", type: "app" })
@@ -58,7 +65,7 @@ const proxy = createServer(async (from, to) => {
   if (path === "/cdn-cgi/access/logout") return to.writeHead(302, { "Set-Cookie": `${LOGIN}; Path=/`, Location: "/" }).end();
   if (path === "/local/sign-in") return to.writeHead(302, { "Set-Cookie": `${LOGIN}; Path=/; Max-Age=0`, Location: "/" }).end();
   if (from.headers.cookie?.includes(LOGIN)) return to.writeHead(302, { Location: `${team}/login` }).end();
-  const onward = request({ host, port: port + 1, method, path, headers: await signedIn(from.headers) }, (answer) => {
+  const onward = request({ host, port: workerPort, method, path, headers: await signedIn(from.headers) }, (answer) => {
     to.writeHead(answer.statusCode!, answer.headers);
     answer.pipe(to);
   });
@@ -66,7 +73,7 @@ const proxy = createServer(async (from, to) => {
   from.pipe(onward);
 });
 proxy.on("upgrade", async (from, socket, head) => {
-  const onward = request({ host, port: port + 1, path: from.url, headers: await signedIn(from.headers) });
+  const onward = request({ host, port: workerPort, path: from.url, headers: await signedIn(from.headers) });
   const lines = (status: string, raw: string[]) =>
     `HTTP/1.1 ${status}\r\n${raw.map((part, i) => part + (i % 2 ? "\r\n" : ": ")).join("")}\r\n`;
   onward.on("upgrade", (answer, other, first) => {
@@ -110,14 +117,16 @@ while (!existsSync("dist/main.js")) await new Promise((done) => setTimeout(done,
 const worker = run("node_modules/.bin/wrangler", [
   "dev",
   `--ip=${host}`,
-  `--port=${port + 1}`,
+  `--port=${workerPort}`,
   "--inspector-port=0",
   `--persist-to=${values.state}`,
-  `--var=TEAM_DOMAIN:${team}`,
-  `--var=POLICY_AUD:${audience}`,
+  ...(withAccess ? [`--var=TEAM_DOMAIN:${team}`, `--var=POLICY_AUD:${audience}`] : LOGINS[values.login]!),
   "--show-interactive-dev-session=false",
   "--log-level=warn",
 ]);
 children.push(worker);
 worker.on("exit", (code) => stop(code ?? 1));
-proxy.listen(port, host, () => console.log(`Open http://localhost:${port}. You are signed in as you@example.com.`));
+if (withAccess) {
+  keys.listen(port + 2, host);
+  proxy.listen(port, host, () => console.log(`Open http://localhost:${port}. You are signed in as you@example.com.`));
+} else console.log(`Open http://localhost:${port} when the Worker is ready.`);

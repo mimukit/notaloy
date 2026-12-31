@@ -427,6 +427,76 @@ header[data-right="0"] h1 {
   border-top: 1px solid var(--selection);
 }
 
+/* The sign-ins and tokens */
+#logins {
+  box-sizing: border-box;
+  width: min(420px, 100vw - 32px);
+  max-height: calc(100dvh - 2 * var(--header));
+  padding: 16px 20px 8px;
+  border: 1px solid var(--selection);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--back);
+}
+
+#logins::backdrop {
+  background: rgb(0 0 0 / 25%);
+}
+
+#logins h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--heading);
+}
+
+#logins ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#logins .row {
+  padding-inline: 0;
+}
+
+#logins > .link {
+  display: block;
+  min-height: 44px;
+}
+
+#logins li:not(.row) {
+  padding: 8px 0;
+  color: var(--dim);
+}
+
+#new-token,
+#made {
+  display: flex;
+  gap: 12px;
+  margin: 8px 0;
+}
+
+#logins input {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--dim);
+  border-radius: 7px;
+  background: none;
+}
+
+#logins input::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+
+#logins-status {
+  margin: 0;
+}
+
 #visitor {
   max-width: 220px;
   margin: 0;

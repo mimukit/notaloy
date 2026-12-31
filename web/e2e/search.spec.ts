@@ -143,3 +143,35 @@ test("a search finds text that is not sent yet, and a change of another device",
   await expect.poll(async () => (await pause(page), titles(page).allTextContents())).toEqual(["Draft", "Theirs"]);
   await context.unrouteAll();
 });
+
+test("Escape after Enter opens nothing, also when the answer comes later", async ({ page, device }) => {
+  await deafen(page);
+  const word = newWord();
+  await device.create(`# ${word}`);
+  const open = await device.create(`# ${newTitle("Open")}`);
+  let answer = () => {};
+  const waiting = new Promise<void>((done) => (answer = done));
+  await page.route("**/api/search", async (route) => {
+    const response = await route.fetch();
+    await waiting;
+    await route.fulfill({ response });
+  });
+  await page.goto(isPhone() ? "/" : `/#${open.id}`);
+  if (!isPhone()) await openList(page);
+  await field(page).click();
+  await page.keyboard.type(word);
+  const asked = page.waitForRequest("**/api/search");
+  await pause(page);
+  await asked;
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  const address = page.url();
+  const come = page.waitForResponse("**/api/search");
+  answer();
+  await (await come).finished();
+  // The closed panel shows the answer in the end, so the page has read it. On a phone, Escape empties the field.
+  if (isPhone()) await expect(field(page)).toHaveValue("");
+  else await expect(page.locator("#rows a strong")).toHaveText([word]);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
+  expect(page.url()).toBe(address);
+});

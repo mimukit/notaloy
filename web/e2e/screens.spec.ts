@@ -332,3 +332,22 @@ test("a slow version cannot be restored before its text is there", async ({ page
   await expect(restore).toBeEnabled();
   await expect(page.getByRole("tabpanel")).toContainText("old");
 });
+
+test("the buttons of the header wait until the page listens to them", async ({ page }) => {
+  let go = () => {};
+  const waiting = new Promise<void>((done) => (go = done));
+  await page.route("**/markdown.wasm", async (route) => {
+    await waiting;
+    await route.continue();
+  });
+  await page.goto("/", { waitUntil: "commit" });
+  const header = page.locator("header");
+  await expect(header).toHaveAttribute("inert");
+  // Nothing happens, as when a user is faster than the script.
+  await page.getByRole("button", { name: "Menu" }).click({ force: true });
+  await expect(page.getByRole("menu")).toBeHidden();
+  go();
+  await expect(header).not.toHaveAttribute("inert");
+  await page.getByRole("button", { name: "Menu" }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+});

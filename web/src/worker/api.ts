@@ -1,13 +1,18 @@
-import { MAX_NOTE, MAX_WORDS, type Problem, type Refusal } from "../shared/api";
+import { MAX_NOTE, MAX_TOKEN_NAME, MAX_WORDS, type Me, type Problem, type Refusal, TAKE_BACK } from "../shared/api";
+import { readBytes } from "./body";
 import type { Env } from "./env";
 import type { Visitor } from "./login";
-import { LIVE_UNTIL, type Notebook } from "./notebook";
+import { LIVE_SESSION, LIVE_UNTIL, type Notebook } from "./notebook";
+import { END_COOKIE, hashOf, newKey, TOKEN_START } from "./password";
 
 const PROBLEMS: Record<Problem, [status: number, message: string]> = {
   "bad-request": [400, "This request has a missing or wrong value."],
   "not-unicode": [400, "This text is not valid Unicode, so it was not saved."],
   "not-found": [404, "Not found"],
   gone: [410, "This note was deleted more than 30 days ago."],
+  "persons-only": [403, "Only a signed-in person can do this."],
+  "too-old": [400, "Cloudflare can only go back to a time in the last 30 days."],
+  "no-recovery": [501, "Cloudflare's recovery did not accept this. It works only on a deployed copy. Nothing was changed."],
   "wrong-method": [405, "This address does not know this method."],
   changed: [409, "This note has a newer text, so nothing was done."],
   "save-id-used": [409, "This save ID belongs to another write, so nothing was saved. Send it again with a new ID."],
@@ -26,28 +31,15 @@ interface Body {
   base: number;
   text: string;
   words: string;
+  name: string;
+  to: string;
+  confirm: string;
 }
 
 // JSON can write one byte of text as six, such as `\u0001`.
 const MAX_BODY = 6 * MAX_NOTE + 1000;
 
-async function readBytes(request: Request): Promise<Uint8Array | Refusal> {
-  if (Number(request.headers.get("Content-Length")) > MAX_BODY) return { error: "too-large" };
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  for await (const part of request.body ?? []) {
-    size += part.length;
-    if (size > MAX_BODY) return { error: "too-large" };
-    parts.push(part);
-  }
-  const bytes = new Uint8Array(size);
-  let at = 0;
-  for (const part of parts) {
-    bytes.set(part, at);
-    at += part.length;
-  }
-  return bytes;
-}
+const isBookmark = (value: string) => /^[\w-]{20,200}$/.test(value);
 
 const CHECKS: Record<keyof Body, (value: unknown) => Problem | null> = {
   save: (value) => (typeof value === "string" && /^[\w-]{16,64}$/.test(value) ? null : "bad-request"),
@@ -58,11 +50,16 @@ const CHECKS: Record<keyof Body, (value: unknown) => Problem | null> = {
     if (!value.isWellFormed()) return "not-unicode";
     return new TextEncoder().encode(value).length > MAX_NOTE ? "too-large" : null;
   },
+  name: (value) => (typeof value === "string" && value.trim() && value.length <= MAX_TOKEN_NAME && value.isWellFormed() ? null : "bad-request"),
+  // A time with its time zone, or a bookmark of Cloudflare. A time without a zone would mean another one here than on the device.
+  to: (value) =>
+    typeof value === "string" && (isBookmark(value) || (/^\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)$/.test(value) && Date.parse(value))) ? null : "bad-request",
+  confirm: (value) => (value === TAKE_BACK ? null : "bad-request"),
   words: (value) => (typeof value === "string" && value.length <= MAX_WORDS && value.isWellFormed() ? null : "bad-request"),
 };
 
 async function readBody(request: Request, needs: (keyof Body)[]): Promise<Body | Refusal> {
-  const bytes = await readBytes(request);
+  const bytes = await readBytes(request, MAX_BODY);
   if ("error" in bytes) return bytes;
   let sent: Partial<Body> | null;
   try {
@@ -81,6 +78,8 @@ async function readBody(request: Request, needs: (keyof Body)[]): Promise<Body |
 }
 
 interface Call {
+  env: Env;
+  visitor: Visitor;
   notebook: DurableObjectStub<Notebook>;
   body: Body;
   id: string;
@@ -92,12 +91,16 @@ interface Route {
   path: RegExp;
   needs: (keyof Body)[];
   run: (call: Call) => Promise<Answer>;
+  /** Who may ask. A session is a person with the built-in login. For anybody else its addresses do not exist. */
+  who: "all" | "person" | "session";
 }
 
-function route(method: string, path: string, needs: (keyof Body)[], run: Route["run"]): Route {
+function route(method: string, path: string, needs: (keyof Body)[], run: Route["run"], who: Route["who"] = "all"): Route {
   const pattern = path.replace(":id", "(?<id>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})").replace(":version", "(?<version>[0-9]{1,15})");
-  return { method, path: new RegExp(`^${pattern}$`), needs, run };
+  return { method, path: new RegExp(`^${pattern}$`), needs, run, who };
 }
+
+const signedOut = (answer: object) => Response.json(answer, { headers: { "Set-Cookie": END_COOKIE } });
 
 const ROUTES = [
   route("GET", "/api/notes", [], ({ notebook }) => notebook.list()),
@@ -116,19 +119,31 @@ const ROUTES = [
   route("GET", "/api/deleted", [], ({ notebook }) => notebook.deleted()),
   route("GET", "/api/changes/:version", [], ({ notebook, version }) => notebook.changes(version)),
   route("GET", "/api/download", [], ({ notebook }) => notebook.download()),
+  route("POST", "/api/emergency-restore", ["to", "confirm"], ({ notebook, body: { to } }) => notebook.takeBack(isBookmark(to) ? to : Date.parse(to)), "person"),
+
+  route("GET", "/api/logins", [], ({ notebook }) => notebook.logins(), "session"),
+  route("POST", "/api/logins", ["name"], async ({ notebook, body, env }) => {
+    const token = TOKEN_START + newKey();
+    return { id: await notebook.addToken(await hashOf(token, env.APP_PASSWORD!), body.name.trim()), token };
+  }, "session"),
+  route("POST", "/api/logins/:id/end", [], ({ notebook, id }) => notebook.endLogin(id), "session"),
+  route("POST", "/api/logins/end", [], async ({ notebook }) => signedOut(await notebook.endSessions()), "session"),
+  route("POST", "/api/sign-out", [], async ({ notebook, visitor }) => signedOut(await notebook.endLogin(visitor.session!)), "session"),
 ];
 
 const ZIP = { "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="notaloy-notes.zip"' };
 
-async function notes(request: Request, path: string, notebook: DurableObjectStub<Notebook>): Promise<Response> {
-  const here = ROUTES.filter((route) => route.path.test(path));
+async function routed(request: Request, path: string, env: Env, visitor: Visitor, notebook: DurableObjectStub<Notebook>): Promise<Response> {
+  const here = ROUTES.filter((route) => route.path.test(path) && (route.who !== "session" || visitor.session));
   if (!here.length) return refuse("not-found");
   const found = here.find((route) => route.method === request.method);
   if (!found) return refuse("wrong-method", { Allow: here.map((route) => route.method).join(", ") });
+  if (found.who !== "all" && visitor.kind !== "person") return refuse("persons-only");
   const body = found.needs.length ? await readBody(request, found.needs) : ({} as Body);
   if ("error" in body) return refuse(body.error as Problem);
   const { id = "", version } = found.path.exec(path)!.groups ?? {};
-  const answer = await found.run({ notebook, body, id, version: Number(version) });
+  const answer = await found.run({ env, visitor, notebook, body, id, version: Number(version) });
+  if (answer instanceof Response) return answer;
   if (answer instanceof ReadableStream) return new Response(answer, { headers: ZIP });
   return "error" in answer ? refuse(answer.error as Problem) : Response.json(answer);
 }
@@ -138,17 +153,21 @@ export const isWebSocket = (request: Request) => request.headers.get("Upgrade")?
 /** Answers a request to `/api/`. Its sender has a valid login. */
 export async function api(request: Request, url: URL, env: Env, visitor: Visitor): Promise<Response> {
   const notebook = env.NOTEBOOK.getByName("notebook");
-  if (url.pathname === "/api/me" && request.method === "GET") return Response.json({ kind: visitor.kind, name: visitor.name });
+  if (url.pathname === "/api/me" && request.method === "GET") {
+    const { kind, name, session } = visitor;
+    return Response.json({ kind, name, session } satisfies Me);
+  }
   if (url.pathname === "/api/live") {
     if (!isWebSocket(request)) return new Response("This address needs a WebSocket.", { status: 426 });
     // A program asks for changes when it needs them. Only the page listens.
     if (visitor.kind !== "person") return new Response("Only the page can open a WebSocket.", { status: 403 });
     const onward = new Request(request);
     onward.headers.set(LIVE_UNTIL, String(visitor.until));
+    onward.headers.set(LIVE_SESSION, visitor.session ?? "");
     return notebook.fetch(onward);
   }
   try {
-    return await notes(request, url.pathname, notebook);
+    return await routed(request, url.pathname, env, visitor, notebook);
   } catch (error) {
     // Only the kind of the error, because its message could hold a part of a note.
     console.error("A request to the notebook failed:", error instanceof Error ? error.name : "unknown");

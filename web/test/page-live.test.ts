@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { type Changes, checkOf, type News, PING, PONG, TIME_IS_UP } from "../src/shared/api";
+import { type Changes, checkOf, LOGIN_ENDED, type News, PING, PONG, TIME_IS_UP } from "../src/shared/api";
 import { Live, type Socket } from "../src/page/live";
 
 const MINUTE = 60_000;
@@ -7,6 +7,7 @@ let sockets: FakeSocket[];
 let asked: number[];
 let news: [id: string, version: number][];
 let caughtUp: number;
+let ended: number;
 /** What the server has */
 let notes: Record<string, number>;
 let live: Live;
@@ -51,13 +52,14 @@ async function changes(since: number): Promise<Changes> {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.UTC(2035, 0, 5) });
   vi.spyOn(Math, "random").mockReturnValue(1);
-  [sockets, asked, news, caughtUp, hold] = [[], [], [], 0, null];
+  [sockets, asked, news, caughtUp, ended, hold] = [[], [], [], 0, 0, null];
   notes = { a: 1, b: 2 };
   live = new Live({
     connect: () => (sockets.push(new FakeSocket()), sockets.at(-1)!),
     changes,
     onNews: (...one) => void news.push(one),
     onCaughtUp: () => void caughtUp++,
+    onLoginEnded: () => void ended++,
   });
 });
 afterEach(() => {
@@ -187,5 +189,15 @@ test("a page that is hidden for a minute, or without a connection, does not try"
   expect(sockets).toHaveLength(2);
   live.stop();
   await pass(60 * MINUTE);
+  expect(sockets).toHaveLength(2);
+});
+
+test("an ended login is told once, and the page tries again only when the user comes back", async () => {
+  live.wake();
+  await hello(1);
+  newest().ends(LOGIN_ENDED);
+  await pass(60 * MINUTE);
+  expect([ended, sockets.length]).toEqual([1, 1]);
+  live.wake();
   expect(sockets).toHaveLength(2);
 });

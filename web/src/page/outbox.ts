@@ -492,6 +492,8 @@ export class Outbox {
 
   /** The server said that a note has a new version. */
   async news(id: string, version: number): Promise<void> {
+    // It can come before the answer to the request that made this note. Then no draft has the ID yet, and `written` looks here.
+    this.#learn(id, version);
     const behind = () => this.#of(id).some((draft) => draft.base < version);
     if (!behind()) return;
     // It can be the save of this tab or of another one, and then its answer has the version too.
@@ -503,9 +505,13 @@ export class Outbox {
     return [...this.drafts.values()].filter((draft) => draft.id === id);
   }
 
+  #learn(id: string, version: number): void {
+    this.#newest.set(id, Math.max(this.#newest.get(id) ?? 0, version));
+  }
+
   /** The server has this text. The news can come late, twice and in any order. */
   heard(id: string, note: Fresh): void {
-    this.#newest.set(id, Math.max(this.#newest.get(id) ?? 0, note.version));
+    this.#learn(id, note.version);
     for (const draft of this.#of(id)) draft.follow(note);
   }
 
@@ -560,6 +566,7 @@ export class Outbox {
   written(draft: Draft, answer: Written, before: string | null, text: string): void {
     this.#parts.onWritten?.(draft, answer, before);
     this.wrote(answer.id, { version: answer.version, text });
+    if (before !== answer.id && this.#newest.get(answer.id)! > answer.version) void this.follow(answer.id);
   }
 
   async write(write: Write, hurry: boolean): Promise<Written | Failure> {

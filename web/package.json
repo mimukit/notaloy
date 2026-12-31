@@ -23,6 +23,13 @@
     "@codemirror/view": "6.44.5",
     "jose": "6.3.1"
   },
+  "cloudflare": {
+    "bindings": {
+      "APP_PASSWORD": {
+        "description": "The password that opens your notes, with **at least 15 characters**. A password manager or four random words are good. The app refuses every request without it."
+      }
+    }
+  },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.13.2",
     "@cloudflare/workers-types": "5.20261225.1",

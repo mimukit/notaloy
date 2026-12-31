@@ -28,12 +28,19 @@ function policy(nonce?: string): string {
   ].join("; ");
 }
 
+/** The policy of the sign-in page: one style element, no script, and one form that stays on this site. */
+export const signInPolicy = (nonce: string) =>
+  `default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`;
+
 /** Adds the headers that every answer has. */
 export function secure(response: Response): Response {
   // The answer that opens a WebSocket must stay as it is.
   if (response.status === 101) return response;
   const headers = new Headers(response.headers);
+  // With `no-referrer`, a browser sends a form with `Origin: null`. Only the sign-in page has a form.
+  const referrer = headers.get("Referrer-Policy") === "same-origin" ? "same-origin" : HEADERS["Referrer-Policy"];
   for (const [name, value] of Object.entries(HEADERS)) headers.set(name, value);
+  headers.set("Referrer-Policy", referrer);
   if (!headers.has("Content-Security-Policy")) headers.set("Content-Security-Policy", policy());
   // Only `page` sets another rule, for files without anything private.
   if (!headers.has("Cache-Control")) headers.set("Cache-Control", "no-store");

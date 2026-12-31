@@ -625,3 +625,16 @@ test("a hidden page waits while another tab sends the same note", async () => {
   expect(texts().sort()).toEqual(["first tab", "second tab"]);
   expect(browser.problems).toEqual([]);
 });
+
+test("news about a new note that comes before the answer to its first save is not lost", async () => {
+  const tab = browser.tab();
+  const draft = tab.outbox.open(null);
+  draft.edit("mine");
+  while (!browser.server.notes.size) await pass(5);
+  const [id, { version }] = [...browser.server.notes][0]!;
+  const theirs = browser.server.write({ save: "other", id, base: version, text: "theirs" }) as Written;
+  await tab.outbox.news(id, theirs.version);
+  expect(draft.id).toBeNull();
+  await pass(3000);
+  expect([draft.id, draft.text, draft.base, draft.state]).toEqual([id, "theirs", theirs.version, "saved"]);
+});

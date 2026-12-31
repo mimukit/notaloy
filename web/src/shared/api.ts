@@ -66,6 +66,8 @@ export const PING = "ping";
 export const PONG = "pong";
 /** The code of a WebSocket that ends because of its age. A new one passes the login check again. */
 export const TIME_IS_UP = 4001;
+/** The code of a WebSocket whose login was ended by its owner. */
+export const LOGIN_ENDED = 4003;
 
 export interface OldVersion {
   version: number;
@@ -82,7 +84,48 @@ export interface Written {
   conflictOf?: string;
 }
 
-export type Problem = "bad-request" | "changed" | "failed" | "gone" | "not-found" | "not-unicode" | "save-id-used" | "too-large" | "wrong-method";
+/** Who is signed in. */
+export interface Me {
+  kind: "person" | "device";
+  name: string;
+  /** Only with the built-in login: the ID of this session. */
+  session?: string;
+}
+
+/** A browser that is signed in, or a token of a program. Only with the built-in login. */
+export interface LoginEntry {
+  id: string;
+  kind: "person" | "device";
+  name: string;
+  createdAt: number;
+  /** At most one hour old */
+  usedAt: number;
+}
+
+export interface NewToken {
+  id: string;
+  /** The server does not keep it, so this is the only time to see it. */
+  token: string;
+}
+
+export const MAX_TOKEN_NAME = 60;
+
+/** Must be in the request for an emergency restore, so that nobody starts one by mistake. */
+export const TAKE_BACK = "take back all notes";
+
+export type Problem =
+  | "bad-request"
+  | "changed"
+  | "failed"
+  | "gone"
+  | "no-recovery"
+  | "not-found"
+  | "not-unicode"
+  | "persons-only"
+  | "save-id-used"
+  | "too-large"
+  | "too-old"
+  | "wrong-method";
 
 export interface Refusal {
   error: Problem;

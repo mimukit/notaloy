@@ -6,6 +6,7 @@ import { count, readFile } from "./files.ts";
 import { HistoryScreen } from "./history.ts";
 import { NoteList } from "./list.ts";
 import { Live } from "./live.ts";
+import { LoginsScreen } from "./logins.ts";
 import { NoteScreen } from "./note.ts";
 import { type Draft, type Failure, isNew, Outbox, within } from "./outbox.ts";
 import { api, failed, SIGN_IN, SIGN_OUT, unclear } from "./server.ts";
@@ -39,7 +40,10 @@ const outbox: Outbox = new Outbox({
   locks: tabLocks,
   server: api,
   onChange(draft) {
-    if (draft === note.draft) showNote();
+    if (draft === note.draft) {
+      showNote();
+      showGone();
+    }
     if (listShown()) drawList();
     showDanger();
   },
@@ -84,7 +88,14 @@ const live = new Live({
     if (id && live.versions.get(id) !== base) void outbox.follow(id);
     refreshList();
   },
+  async onLoginEnded() {
+    const login = await api.me();
+    if (failed(login)) explain(login, "The login cannot be checked.");
+    // Another tab signed in again.
+    else live.wake();
+  },
 });
+const logins = new LoginsScreen({ everywhere: () => void signOut(true), fail: explain });
 const old = new HistoryScreen(markdown, { restore: ({ version }, text) => void restoreVersion(version, text), fail: (failure) => explain(failure, "This version cannot be shown.") });
 
 // Messages
@@ -117,6 +128,15 @@ function explain({ error }: Failure, what: string): void {
 function explainAction(failure: Failure, what: string, done: string): void {
   if (unclear(failure)) say([`No answer came, so ${what} may be ${done} or not. Try it again.`]);
   else explain(failure, `${what[0]!.toUpperCase()}${what.slice(1)} was not ${done}.`);
+}
+
+/** Whether the note was already deleted when its history opened, or a message said so. */
+let knownGone = false;
+/** Says in the history that another device deleted the note. The note itself has a line for it. */
+function showGone(): void {
+  const gone = !!note.draft?.deleted;
+  if (screen === "history" && gone && !knownGone) say(["This note was deleted on another device. Restoring a version brings it back."]);
+  knownGone = gone;
 }
 
 /** Says when a text that is not on the screen would be lost with the page. */
@@ -161,6 +181,7 @@ async function show(message: Message | null = null): Promise<void> {
   const mine = ++turn;
   if (screen === "list") listScroll = scrollY;
   if (panel.open) panel.close();
+  logins.close();
   say(message);
   let { screen: wanted, name } = place();
   const id = became.get(name);
@@ -227,6 +248,7 @@ async function show(message: Message | null = null): Promise<void> {
     return;
   }
   if (mine !== turn) return;
+  knownGone = !!draft.deleted;
   setScreen("history");
   scrollTo(0, 0);
   const shown = old.show(draft.id, draft.base, draft.text);
@@ -371,12 +393,24 @@ const actions: Record<string, () => void | Promise<void>> = {
     if (!sent) say(["Text that is not sent yet is not in the download."]);
   },
 
-  async "sign-out"() {
-    // Another tab may have unsent text too.
-    if (!(await outbox.settle()) || (await within(1000, outbox.store.keys()).catch(() => [])).length) return say(["You are still signed in, because some text is not sent yet."]);
-    location.assign(SIGN_OUT);
+  async logins() {
+    const login = await api.me();
+    if (failed(login)) explain(login, "The list cannot be loaded.");
+    else void logins.open(login.session ?? "");
   },
+
+  "sign-out": () => signOut(false),
 };
+
+async function signOut(everywhere: boolean): Promise<void> {
+  // Another tab may have unsent text too.
+  if (!(await outbox.settle()) || (await within(1000, outbox.store.keys()).catch(() => [])).length) return say(["You are still signed in, because some text is not sent yet."]);
+  const login = await api.me();
+  if (!failed(login) && !login.session) return location.assign(SIGN_OUT);
+  const answer = failed(login) ? login : await (everywhere ? api.endSessions() : api.signOut());
+  if (failed(answer) && answer.error !== "signed-out") return explain(answer, "You are still signed in.");
+  location.assign(SIGN_IN);
+}
 
 async function upload(files: File[]): Promise<void> {
   const problems: string[] = [];
@@ -489,10 +523,14 @@ document.addEventListener("visibilitychange", () => {
 addEventListener("pagehide", () => outbox.hide());
 addEventListener("beforeunload", (event) => outbox.unsafe && event.preventDefault());
 phone.addEventListener("change", () => void show());
+document.querySelector("header")!.inert = false;
 
 const adopted = outbox.adopt();
 void api.me().then((login) => {
-  if (!failed(login)) byId("visitor").textContent = login.name;
+  if (failed(login)) return;
+  byId("visitor").textContent = login.name;
+  // Cloudflare Access has its own list.
+  menu.querySelector<HTMLElement>("[data-do=logins]")!.hidden = !login.session;
 });
 // First the unsent texts of the last visit, so that a note opens with its newest text.
 await show((await adopted) ? null : ["This browser cannot keep unsent text. Leave the page open until a note says Saved."]);

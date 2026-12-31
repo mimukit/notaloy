@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { Login } from "./login";
 
-const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
+export const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
 
 /** The origin of the team's address, or null when nobody should trust keys from there. */
 function teamOrigin(address: string | undefined): string | null {

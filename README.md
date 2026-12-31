@@ -51,7 +51,7 @@ Pass them with `open -n build/Notaloy.app --args --key M`.
 
 ## Web app
 
-[web/](web/README.md) has a web app for the same kind of notes, on Cloudflare Workers. It is not finished: it has the login and the editor, but it keeps no notes yet. The Mac app does not use it.
+[web/](web/README.md) has a web app for the same kind of notes, on Cloudflare Workers. Its [guide](web/README.md#set-up-your-own-copy) shows how to set up your own copy, with a deploy button or on the command line. The Mac app does not use it yet.
 
 ## Why it uses little memory
 

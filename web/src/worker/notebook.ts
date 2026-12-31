@@ -1,8 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import wasm from "../../markdown/markdown.wasm";
-import { type Changes, checkOf, type Found, type News, type Note, type NoteList, type NoteSummary, type OldVersion, PING, PONG, type Refusal, TIME_IS_UP, type Written } from "../shared/api";
+import { type Changes, checkOf, type Found, LOGIN_ENDED, type LoginEntry, type News, type Note, type NoteList, type NoteSummary, type OldVersion, PING, PONG, type Refusal, TIME_IS_UP, type Written } from "../shared/api";
 import { Markdown, NO_TITLE } from "../shared/markdown";
 import type { Env } from "./env";
+import type { Visitor } from "./login";
+import { Logins } from "./logins";
 import { fileNames } from "./names";
 import { migrate } from "./schema";
 import { SearchIndex } from "./search";
@@ -17,10 +19,18 @@ const KEPT_VERSIONS = 50;
 
 /** The Worker says in this header of a request for a WebSocket when the login ends. */
 export const LIVE_UNTIL = "Live-Until";
+/** And in this one the ID of its session, only with the built-in login. */
+export const LIVE_SESSION = "Live-Session";
 /** After this time a page must connect again, and so pass the login check again. */
 const LIVE_LIMIT = 15 * MINUTE;
 /** The page sends only a short ping. */
 const MAX_MESSAGE = 1000;
+
+/** The answer to an emergency restore must leave before the object ends. */
+const LAST_WORDS = 1_000;
+
+/** Cloudflare's point-in-time recovery. It does not exist on a local machine, so tests replace it. */
+type Recovery = Pick<DurableObjectStorage, "getBookmarkForTime" | "onNextSessionRestoreBookmark"> & { restart: () => void };
 
 const SUMMARY = `id, version, title, preview, created_at AS createdAt, updated_at AS updatedAt,
   deleted_at AS deletedAt, conflict_of AS conflictOf`;
@@ -51,10 +61,20 @@ export class Notebook extends DurableObject<Env> {
   /** When something is 30 days old. It is stored, because finding it reads every remembered answer. */
   #purge: number | null = null;
   readonly #index: SearchIndex;
+  readonly #logins: Logins;
+  recovery: Recovery;
+  /** An emergency restore takes back whatever is written now. */
+  #ending = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.#index = new SearchIndex(ctx.storage, this.#markdown);
+    this.#logins = new Logins(ctx.storage);
+    this.recovery = {
+      getBookmarkForTime: (time) => ctx.storage.getBookmarkForTime(time),
+      onNextSessionRestoreBookmark: (bookmark) => ctx.storage.onNextSessionRestoreBookmark(bookmark),
+      restart: () => ctx.abort("emergency restore"),
+    };
     // The runtime answers a ping without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
     void ctx.blockConcurrencyWhile(async () => {
@@ -65,6 +85,9 @@ export class Notebook extends DurableObject<Env> {
       this.#alarm = await ctx.storage.getAlarm();
       // Before the second schema change, the alarm had no other purpose.
       this.#purge = ctx.storage.kv.get<number | null>("purge") ?? this.#alarm;
+      this.#logins.start();
+      // Usually it is set already. An emergency restore can bring back rows whose alarm has rung.
+      await this.#setAlarm();
     });
   }
 
@@ -201,11 +224,70 @@ export class Notebook extends DurableObject<Env> {
     return zip(files());
   }
 
+  // The built-in login. password.ts has checked the password, and gives only hashes of cookies and tokens.
+
+  visitor(hash: string, kind: Visitor["kind"]): Visitor | null {
+    return this.#logins.find(hash, kind, Date.now());
+  }
+
+  /** Signs a browser in, unless `password` is null because it was wrong. When it is not 0, the answer is how long the sender must wait. */
+  async signIn(password: string | null, sender: string, hash: string, name: string): Promise<number> {
+    const now = Date.now();
+    const wait = this.#logins.check(password !== null, sender, now);
+    if (!wait && password !== null) this.#hangUp(await this.#logins.signIn(password, hash, name, now));
+    await this.#setAlarm();
+    return wait;
+  }
+
+  logins(): { logins: LoginEntry[] } {
+    return { logins: this.#logins.list(Date.now()) };
+  }
+
+  addToken(hash: string, name: string): string {
+    return this.#logins.addToken(hash, name, Date.now());
+  }
+
+  /** Ends one session or one token. It is fine when it is gone already. */
+  endLogin(id: string): { ended: number } {
+    return this.#hangUp(this.#logins.end("SELECT ?", id));
+  }
+
+  /** Signs every browser out. The tokens stay. */
+  endSessions(): { ended: number } {
+    return this.#hangUp(this.#logins.end("SELECT id FROM logins WHERE kind = 'person'"));
+  }
+
+  /** Closes the WebSockets of sessions that ended. */
+  #hangUp(ended: string[]): { ended: number } {
+    for (const id of ended) for (const socket of this.ctx.getWebSockets(id)) socket.close(LOGIN_ENDED);
+    return { ended: ended.length };
+  }
+
+  /**
+   * Cloudflare's emergency restore: the whole database goes back to a time or to a bookmark. The answer has the bookmark
+   * that undoes it. The object ends a moment later, and it starts again with the old data.
+   */
+  async takeBack(to: number | string): Promise<{ undo: string } | Refusal> {
+    const now = Date.now();
+    if (typeof to === "number" && (to > now || to <= now - MONTH)) return { error: "too-old" };
+    let undo: string;
+    try {
+      const bookmark = typeof to === "number" ? await this.recovery.getBookmarkForTime(to) : to;
+      undo = await this.recovery.onNextSessionRestoreBookmark(bookmark);
+    } catch {
+      return { error: "no-recovery" };
+    }
+    this.#ending = true;
+    setTimeout(() => this.recovery.restart(), LAST_WORDS);
+    return { undo };
+  }
+
   /** Closes the WebSockets whose time is up, and removes what is older than 30 days. */
   override async alarm(): Promise<void> {
     this.#alarm = null;
     const now = Date.now();
     this.#sockets(now);
+    this.#logins.clean(now);
     if (this.#purge !== null && this.#purge <= now) {
       const removed = this.#transaction(() => {
         const old = this.#rows<{ id: string }>("SELECT id FROM notes WHERE deleted_at <= ?", now - MONTH).map(({ id }) => {
@@ -227,9 +309,12 @@ export class Notebook extends DurableObject<Env> {
 
   /** Opens a WebSocket for a page. The Worker has checked its login. */
   override async fetch(request: Request): Promise<Response> {
+    const session = request.headers.get(LIVE_SESSION);
+    // It may have ended after the Worker asked.
+    if (session && !this.#logins.has(session)) return new Response("Sign in first.", { status: 403 });
     const { 0: client, 1: server } = new WebSocketPair();
     // Not `server.accept()`: this way the object can leave memory while pages stay connected.
-    this.ctx.acceptWebSocket(server);
+    this.ctx.acceptWebSocket(server, session ? [session] : []);
     // The socket keeps this value also while the object is not in memory.
     server.serializeAttachment(Math.min(Number(request.headers.get(LIVE_UNTIL)), Date.now() + LIVE_LIMIT));
     server.send(JSON.stringify({ type: "hello" } satisfies News));
@@ -273,6 +358,8 @@ export class Notebook extends DurableObject<Env> {
 
   /** Runs a write in one transaction and remembers its answer. The same write again only gets that answer. */
   async #once(save: string, asked: (string | number)[], work: (now: number) => Written | Refusal): Promise<Written | Refusal> {
+    // The sender tries again, and then the old data is back.
+    if (this.#ending) return { error: "failed" };
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(asked)));
     const hash = btoa(String.fromCharCode(...new Uint8Array(digest)));
     const now = Date.now();
@@ -326,7 +413,7 @@ export class Notebook extends DurableObject<Env> {
     const now = Date.now();
     // A socket that was just closed can still be in this list.
     const ends = this.ctx.getWebSockets().map((socket) => socket.deserializeAttachment() as number).filter((end) => end > now);
-    const next = Math.min(this.#purge ?? Infinity, ...ends);
+    const next = Math.min(this.#purge ?? Infinity, this.#logins.due ?? Infinity, ...ends);
     if (next >= (this.#alarm ?? Infinity)) return;
     this.#alarm = next;
     await this.ctx.storage.setAlarm(next);

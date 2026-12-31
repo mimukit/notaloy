@@ -207,7 +207,7 @@ test("random changes and searches never get out of step", async () => {
 
 test("notes from before the index are found", async () => {
   await runInDurableObject(env.NOTEBOOK.getByName("before"), (object, { storage }) => {
-    storage.sql.exec("DROP TABLE search; DROP TABLE searched; DELETE FROM schema_changes WHERE number > 1");
+    storage.sql.exec("DROP TABLE search; DROP TABLE searched; DROP TABLE logins; DROP TABLE wrong_passwords; DELETE FROM schema_changes WHERE number > 1");
     storage.kv.delete("purge");
     // More than fit in one step, with the tables as the first schema made them
     for (let i = 0; i < 230; i++)

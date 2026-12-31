@@ -1,9 +1,10 @@
 // Asks the server. Every answer that is not from the app itself, such as the login page of Access, means something here.
-import type { Changes, Found, Note, NoteList, OldVersion, Problem, Written } from "../shared/api.ts";
+import type { Changes, Found, LoginEntry, Me, NewToken, Note, NoteList, OldVersion, Problem, Written } from "../shared/api.ts";
 import type { Failure, Server, Write } from "./outbox.ts";
 
 /** A normal page load. Without a valid login it goes through the login page first. */
 export const SIGN_IN = "/";
+/** Only with Cloudflare Access. The built-in login has `api.signOut`. */
 export const SIGN_OUT = "/cdn-cgi/access/logout";
 
 const TIME_LIMIT = 60_000;
@@ -18,6 +19,7 @@ const isObject = (value: unknown): value is Fields => typeof value === "object" 
 const isVersion = ({ version }: Fields) => Number.isSafeInteger(version) && (version as number) > 0;
 const isKnown = (value: unknown): value is Fields => isObject(value) && typeof value.id === "string" && value.id !== "" && isVersion(value);
 const isList = ({ notes }: Fields) => Array.isArray(notes) && notes.every(isKnown);
+const isEnded = ({ ended }: Fields) => Number.isSafeInteger(ended);
 const OUTCOMES: unknown[] = ["saved", "conflict", "deleted", "restored"] satisfies Written["outcome"][];
 /** Only a conflict answers with another note than the one that was asked for. */
 const isWritten = (id: string | null) => (body: Fields) =>
@@ -79,7 +81,12 @@ export const api = {
     const fits = isWritten(id);
     return id === null ? ask<Written>("POST", "notes", fits, { save, text }, hurry) : ask<Written>("PUT", `notes/${id}`, fits, { save, base, text }, hurry);
   },
-  me: () => ask<{ name: string }>("GET", "me", ({ name }) => typeof name === "string"),
+  me: () => ask<Me>("GET", "me", ({ name }) => typeof name === "string"),
+  logins: () => ask<{ logins: LoginEntry[] }>("GET", "logins", ({ logins }) => Array.isArray(logins)),
+  newToken: (name: string) => ask<NewToken>("POST", "logins", ({ token }) => typeof token === "string", { name }),
+  endLogin: (id: string) => ask<object>("POST", `logins/${id}/end`, isEnded),
+  endSessions: () => ask<object>("POST", "logins/end", isEnded),
+  signOut: () => ask<object>("POST", "sign-out", isEnded),
   list: () => ask<NoteList>("GET", "notes", isList),
   search: (words: string) => ask<Found>("POST", "search", (body) => isList(body) && typeof body.more === "boolean", { words }),
   changes: (since: number) =>

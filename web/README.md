@@ -1,11 +1,245 @@
 # Notaloy web app
 
-A Cloudflare Worker with one Durable Object. It serves a page to one person, who signs in through Cloudflare Access.
-
-You can write, search, delete, restore, upload and download notes, and read their history. An open page shows a change from another device at once. The [plan](../docs/plans/0003-plan-web-app-durable-object-2026-12-30.md) lists what comes next.
+Your notes in a browser, on your own Cloudflare account. One Cloudflare Worker with one Durable Object serves one person. You can write, search, delete, restore, upload and download notes, and read their history. An open page shows a change from another device at once.
 
 > [!NOTE]
 > Cloudflare can technically read what is stored in this app. There is no end-to-end encryption.
+
+- [Set up your own copy](#set-up-your-own-copy)
+- [Check the first deployment](#check-the-first-deployment)
+- [Update to a new version](#update-to-a-new-version)
+- [Limits of the free plan](#limits-of-the-free-plan)
+- [Lost phone](#lost-phone)
+- [Programs without a browser](#programs-without-a-browser)
+- [Backup](#backup)
+- [Emergency restore](#emergency-restore)
+- [Development](#development)
+
+## Set up your own copy
+
+The free plan of Cloudflare is enough. First choose a login. The app refuses every request until one is set up.
+
+| | Password | Cloudflare Access |
+|---|---|---|
+| You need | Only a Cloudflare account | Also a domain on Cloudflare, Zero Trust and a GitHub account |
+| You sign in with | One password | GitHub, with its passkey |
+| Good for | A quick start | The strongest login |
+
+When a setting of Access exists, only Access decides, and the password opens nothing. This is so even when the settings of Access are not complete: then the app refuses every request.
+
+### With the deploy button and a password
+
+You need a GitHub or GitLab account too, because Cloudflare puts a copy of the code there.
+
+> [!WARNING]
+> The owner has not yet tested this button with a fresh account. The steps come from Cloudflare's documentation, read on 2026-12-31. The second way below does not need the button.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mimukit/notaloy/tree/main/web)
+
+1. Make a password with at least 15 characters, for example in a password manager. Four or more random words are good too.
+2. Select the button, and sign in to Cloudflare.
+3. Enter the password as `APP_PASSWORD`. Keep the other values, and make the new repository private if you like.
+4. Start the deployment, and wait until it is done. The app has no address yet.
+5. Give it one. Use [your own domain](#use-your-own-domain), or go on here for a free `workers.dev` address.
+6. Open the file `wrangler.jsonc` in the new repository, and change `"workers_dev": false` to `"workers_dev": true`.
+7. Commit the change. Cloudflare deploys again by itself.
+8. Open **Workers & Pages** in the Cloudflare dashboard, select the Worker, and open the address that ends in `workers.dev`.
+9. Sign in with your password.
+
+Do step 6 in the file and not in the dashboard. The next deployment would turn the address off again. The file has `false` for everybody who uses Access, because the rule of Access does not cover this address. With the password it is safe, because the Worker checks the login itself.
+
+If the page says that there is no login yet, the setup page did not store the password. Open the Worker, **Settings**, **Variables and Secrets**, and add a **Secret** with the name `APP_PASSWORD`.
+
+### With the command line and a password
+
+You need Node.js 24 or later and [pnpm](https://pnpm.io).
+
+```sh
+git clone https://github.com/mimukit/notaloy && cd notaloy/web
+pnpm install
+pnpm exec wrangler login
+pnpm run deploy
+pnpm exec wrangler secret put APP_PASSWORD
+```
+
+The last command asks for the password. It is not in the history of your shell. Then give the app an address: use [your own domain](#use-your-own-domain), or change `workers_dev` to `true` in `wrangler.jsonc` and run `pnpm run deploy` again.
+
+### With Cloudflare Access
+
+The steps use `notes.example.com` as the address and `your-team` as the Zero Trust team name. Do not commit your own values, and leave `workers_dev` at `false`.
+
+**1. Deploy the Worker** with the commands above, without the last one. The Worker has no address yet, and refuses every request until step 5.
+
+**2. Let Access use GitHub.** Protect the GitHub account with a passkey first, because it opens your notes.
+
+1. In GitHub, open **Settings**, **Developer Settings**, **OAuth Apps**, and select **New OAuth app**.
+2. Enter `https://your-team.cloudflareaccess.com` as the homepage URL.
+3. Enter `https://your-team.cloudflareaccess.com/cdn-cgi/access/callback` as the redirect URI.
+4. Register the app, and generate a client secret.
+5. In the Cloudflare dashboard, open **Zero Trust**, **Integrations**, **Identity providers**.
+6. Add **GitHub**, and enter the client ID and the client secret.
+
+**3. Create the Access application.** Set the rule on the hostname. Do not turn on Access for the whole Worker, because that rule blocks WebSockets with a 403 error.
+
+1. Open **Zero Trust**, **Access controls**, **Applications**, and select **Create new application**.
+2. Select **Self-hosted and private**, then **Add public hostname**.
+3. Enter `notes.example.com` without a path, so that the rule covers every address of the app.
+4. Create a policy with the action **Allow**. Its only **Include** rule is **Emails** with the address of your own GitHub account, such as `you@example.com`.
+5. Select only GitHub as the identity provider.
+6. Set **Session Duration** to one month.
+7. Create the application.
+8. Copy the **Application Audience (AUD) Tag** from **Additional settings**.
+
+A rule such as **Everyone**, or **Login Methods** with GitHub, lets every GitHub user in. Use neither.
+
+The global session decides how often GitHub asks you again. Open **Access controls**, **Access settings**, and set **Set your global session duration** to one month too.
+
+**4. Connect the domain** as in the next section. Check in the same place that `workers.dev` and **Preview URLs** are off. `wrangler.jsonc` turns both off on each deployment.
+
+**5. Tell the Worker about the login.** In the **Settings** of the Worker, add two variables of the type text:
+
+| Name | Value |
+|---|---|
+| `TEAM_DOMAIN` | `https://your-team.cloudflareaccess.com` |
+| `POLICY_AUD` | The AUD tag from step 3 |
+
+The Worker checks the signed token of Access on each request.
+
+### Use your own domain
+
+1. Open **Workers & Pages**, and select the Worker.
+2. Open **Settings**, **Domains & Routes**, and select **Add**, then **Custom Domain**.
+3. Enter a name such as `notes.example.com`.
+4. Turn on **Always Use HTTPS** in the SSL/TLS settings of the domain.
+
+The hostname becomes public in the certificate logs. This does not open the app.
+
+## Check the first deployment
+
+Do this with test notes, before you write real ones.
+
+1. **Login:** open the address on a phone and on a computer, and sign in. The menu behind the three dots says who is signed in.
+2. **No login:** open the address in a private window. You see a sign-in page and nothing of the app. With Access, also check that the old `workers.dev` address does not answer.
+3. **Save:** write a note on the phone. Wait for "Saved", and reload the page.
+4. **Live updates:** open the note on both devices, and type on one. The text appears on the other in some seconds without a reload. If it does not, look for a rule of Access on the whole Worker, because such a rule blocks WebSockets.
+5. **History:** change the note again after 10 minutes, and open **History** in the menu.
+6. **Restore:** restore the older version there. Then delete the note, and bring it back from **Recently deleted**.
+7. **Download:** select **Download all notes**, and open the zip.
+8. **Emergency restore:** try it once with the test notes, as [below](#emergency-restore).
+
+## Update to a new version
+
+[Download all notes](#backup) first. Your notes and settings stay during an update.
+
+After the command line, run this in `notaloy/web`:
+
+```sh
+git pull
+pnpm install
+pnpm run deploy
+```
+
+After the button, you have a copy of the code without a link to this repository. Clone your copy, and run this in it:
+
+```sh
+git fetch https://github.com/mimukit/notaloy main
+git restore --source FETCH_HEAD:web --staged --worktree -- . ':!wrangler.jsonc'
+git diff HEAD:wrangler.jsonc FETCH_HEAD:web/wrangler.jsonc
+```
+
+The second command takes the new files and replaces your own changes, except in `wrangler.jsonc`. The third shows what is new in that file. Copy it by hand, but keep your `name` and `workers_dev`. Then commit and push, and Cloudflare deploys.
+
+A deployment keeps what you set in the dashboard:
+
+- **Domain:** `wrangler.jsonc` has no `routes`. Cloudflare's [documentation](https://developers.cloudflare.com/workers/wrangler/configuration/#source-of-truth) tells you to leave them out when you manage the domain in the dashboard.
+- **Variables:** `keep_vars` is on. Without it, Wrangler overrides the variables of the dashboard.
+- **Secrets:** Wrangler never deletes a secret during a deployment.
+
+Look at the domain after your first two deployments, because this was read in the documentation and not tested on a real account.
+
+## Limits of the free plan
+
+Read on 2026-12-31 in Cloudflare's pages about [Workers](https://developers.cloudflare.com/workers/platform/limits/) and [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/). The numbers are for your whole account.
+
+| Limit | What it means here |
+|---|---|
+| 100,000 requests to Workers on a day | Each save, search and file of the page is one |
+| 100,000 requests to Durable Objects on a day | Each save or search is one, and with the password login each request has one more |
+| 100,000 written rows on a day | A usual save writes 2. [Storage](#storage) has a calculation for heavy use |
+| 1 GB for one object | Notes with their history |
+
+After a limit, the app answers with an error until midnight UTC. Unsent text stays in the browser. Anybody who knows the address can use up the requests, also without a login. Nobody gets in that way.
+
+## Lost phone
+
+### With the password
+
+1. Sign in on another device.
+2. Open the menu, and select **Sign-ins and tokens**.
+3. Select **End** beside the phone. If you do not know which one it is, select **Sign out everywhere**.
+4. If the phone knows the password, for example in its password manager, [change the password](#change-the-password).
+
+### With Cloudflare Access
+
+1. Open **Zero Trust**, **Access controls**, **Applications**, and edit the application.
+2. Select **Revoke existing tokens**. This signs out every device from this app.
+3. Open **Team & Resources**, **Users**, select your user, and then **Action**, **Revoke**. This ends the global session. Otherwise the phone gets a new token without a login.
+4. In GitHub, open **Settings**, **Sessions**, and end the session of the phone. Otherwise the phone can sign in again through GitHub.
+5. Sign in again on your other devices. Access can refuse this for up to one minute.
+
+### What the phone still has
+
+A session that you end is refused from the next request on. With the password, its live connection closes at the same moment. With Access, or after a new password, it can stay for at most 15 minutes. Over it the page hears only the IDs and versions of changed notes, and no text. The note that is on the screen stays there until the page is closed, and so does text that was not sent.
+
+### Change the password
+
+Run `pnpm exec wrangler secret put APP_PASSWORD`, or edit the secret in the **Settings** of the Worker. The new password ends every session and every token at once. Sign in again, and make new tokens.
+
+## Programs without a browser
+
+A program, such as the Mac app later, uses a token of its own. It can read and change all notes, but it cannot make tokens, end sessions, open a WebSocket or start an emergency restore.
+
+- **With the password:** open the menu, select **Sign-ins and tokens**, enter a name, and select **Make a token**. Copy it at once, because the server keeps only a hash of it. The program sends it as `Authorization: Bearer TOKEN`. **Revoke** ends it at once.
+- **With Cloudflare Access:** create a service token in **Access controls**, **Service credentials**, **Service Tokens**. Then add a second policy to the application, with the action **Service Auth** and only this token.
+
+## Backup
+
+Select **Download all notes** in the menu once a week, and before each update. Keep the last few zip files on a device of your own. The zip has one `.md` file for each note, with exactly the bytes that you wrote. Deleted notes and old versions are not in it. Neither is text that is not sent yet.
+
+To bring notes back, unpack the zip, select **Upload notes**, and choose the files. Each file becomes a new note:
+
+- **What stays:** the whole text.
+- **What is lost:** the history, the ID, so old links do not work, and the dates. Each note has the date of the upload.
+- **What to watch for:** an upload never replaces a note. A note that is still there is then there twice.
+
+## Emergency restore
+
+Use this only when many notes are damaged. For one note, use its **History** or **Recently deleted**.
+
+Cloudflare can take the whole database back to any time in the [last 30 days](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api). All notes go back together, and everything after that time is gone. Neither the dashboard nor Wrangler can start this, so the app has a request for it. Only a signed-in person can send it, and never a token.
+
+> [!WARNING]
+> This is not yet tested on a deployed copy, and it does not work in local development. Try it once with test notes.
+
+1. **Download all notes.** Do this first, also when some are damaged. It is the only copy of what you wrote after the time that you go back to.
+2. Close the app on every other device, and wait until this one says "Saved".
+3. Open the app in a browser on a computer, and open its developer console.
+4. Enter this with your own time and time zone. `+01:00` means one hour ahead of UTC, and `Z` in its place means UTC.
+
+   ```js
+   await (await fetch("/api/emergency-restore", {
+     method: "POST",
+     body: JSON.stringify({ to: "2026-12-30T18:00:00+01:00", confirm: "take back all notes" }),
+   })).json()
+   ```
+
+5. Keep the answer. `undo` is a bookmark that takes this restore back: send the same request with it as `to`. If the answer has `error`, nothing was changed.
+6. Wait 10 seconds. Reload the page, sign in again if it asks, and check your notes.
+7. **With the password: [change it](#change-the-password) now.** The restore also brings back the sessions and tokens of that time, also one that you ended since. The new password ends them all. With Access there is nothing to do, because its logins are not in this database.
+8. Reload every page that was still open. Such a page can bring back the text that it shows, as a new note or as a copy.
+9. Upload the files from step 1 that you miss.
+
+A page that was offline can show an older text without a message when two devices wrote the same note. The zip from step 1 has the newer one.
 
 ## Development
 
@@ -30,9 +264,24 @@ The Worker has no development mode without a login. `pnpm run dev` starts a smal
 
 `markdown/` holds the Markdown rules of the Mac app as WebAssembly. `scripts/wasm.sh` in the root of the repository makes it.
 
+`pnpm run dev --login password` starts the built-in login instead, with the password `local test password`. `--login none` starts a Worker that refuses everything.
+
+## Built-in login
+
+`src/worker/password.ts` holds the rules, and `src/worker/logins.ts` stores what they need. They run only without a setting of Access.
+
+- **Password:** the secret `APP_PASSWORD`, with at least 15 characters. A shorter one counts as no login. It is compared as a keyed hash in constant time. Spaces at its ends do not count.
+- **No slow hash for a sign-in:** a slow hash protects a stored password, and this one is not stored. The limit on wrong passwords protects against guessing, and a Worker on the free plan has only 10 ms of CPU time. One slow value is stored to notice a new password. The Durable Object makes it, only after a right password, and it may use 30 seconds.
+- **Session:** 256 random bits in the cookie `__Host-session`, for 30 days from the sign-in. The server stores only an HMAC with the password as its key. So a new password makes every old cookie and token useless, also one that an emergency restore brings back.
+- **`SameSite=Lax`:** a link from another program opens the app. No `GET` request changes anything, and each write needs the right `Origin`, also the sign-in and the sign-out.
+- **Wrong passwords:** one address has 5, and then one more every 3 minutes. A network of IPv6 (`/64`) counts as one address, and so do all requests without an address. All addresses together have 100, and then one more every 10 seconds. That is at most 8,740 guesses on the first day.
+- **While the limit is reached**, the right password is refused too. Who is signed in notices nothing. An attacker with many addresses can keep the common limit full and so stop new sign-ins, but only while the attack goes on: 10 seconds later the next one works. In that case, use a browser that is still signed in, or set up Access.
+- **Stored addresses:** only of wrong passwords, for about an hour. No log has a password, a cookie, a token or an address.
+- **Cost:** each request of the app or a file asks the object one more time, reads 1 row, and writes 1 row at most once an hour for "used". A cookie of a wrong form does not reach the object. A wrong password writes 2 rows.
+
 ## API
 
-`src/shared/api.ts` has the types of all answers. Every address needs the login, and a write also needs the `Origin` rule below. All values are JSON.
+`src/shared/api.ts` has the types of all answers. Every address needs the login, and a write also needs the right [`Origin`](#origin). All values are JSON.
 
 | Request | Body | What it does |
 |---|---|---|
@@ -50,6 +299,22 @@ The Worker has no development mode without a login. `pnpm run dev` starts a smal
 | `GET /api/changes/NUMBER` | | Lists what changed after this number. 0 gives everything |
 | `GET /api/download` | | Gives all notes as a zip of `.md` files |
 | `GET /api/live` | | Opens a WebSocket for a page, see [Live updates](#live-updates) |
+| `GET /api/me` | | Says who is signed in |
+| `POST /api/emergency-restore` | `to`, `confirm` | Takes everything back, see [Emergency restore](#emergency-restore). Only for a person |
+
+These exist only for a person with the built-in login. Everybody else gets 404.
+
+| Request | Body | What it does |
+|---|---|---|
+| `GET /api/logins` | | Lists the sessions and tokens |
+| `POST /api/logins` | `name` | Makes a token and shows it once |
+| `POST /api/logins/ID/end` | | Ends a session or a token |
+| `POST /api/logins/end` | | Ends all sessions and no token |
+| `POST /api/sign-out` | | Ends this session |
+
+### Origin
+
+The Worker refuses a write or a WebSocket from another site. It compares the `Origin` header with its own address. A browser always sends this header with such requests. A program with a token may leave it out, because no browser holds its token. A person without the header is refused. A token cannot open a WebSocket at all.
 
 ### Write
 
@@ -85,7 +350,9 @@ A refusal is `{ "error": CODE, "message": TEXT }`. It never holds a part of a no
 | 413 | `too-large`: a note has at most 1,000,000 bytes of UTF-8 |
 | 500 | `failed`: nothing was done, or the answer was lost. Send the same request again |
 
-The Worker answers 403 and 503 in plain text when the login is missing.
+The restore has two codes of its own: 400 `too-old`, and 501 `no-recovery` when Cloudflare refuses it. A token gets 403 `persons-only` there.
+
+Before the login, the Worker answers in plain text: 403 without a valid login, and 503 when no login is set up.
 
 ### Search
 
@@ -119,7 +386,7 @@ A name is the title in small letters, with `-` between the words, such as `à¦¬à¦
 - **A text that cannot be saved:** a text that the server can never take stays in the browser until the user changes it, and the page says why.
 - **A browser that does not keep text:** the page says "kept in this browser" only after the browser confirmed it. A store that fails, or that does not answer in 1 second, counts as not kept. The page says so, also for a note that the user has left, and the browser warns before the page closes.
 - **A new note** has an address that starts with `#new-` until the server gives it an ID. The tab remembers in `sessionStorage` which ID it got, so that Back finds it. This is only a pair of random IDs, and it ends with the tab.
-- **Sign out** works only when no tab has unsent text. So it removes nothing, and no text or title of a note stays in the browser.
+- **Sign out**, also everywhere, works only when no tab has unsent text. So it removes nothing, and no text or title of a note stays in the browser.
 
 Two limits: Safari can delete the data of a site after 7 days of use without a visit to it, also unsent text. And when an answer to a new note is lost, the list can show the note twice until the page has sent its request again.
 
@@ -127,8 +394,8 @@ Two limits: Safari can delete the data of a site after 7 days of use without a v
 
 An open page has a WebSocket. After each write, the server sends the ID and the new version of the note over it, and never a part of the note. The page then reads the note and its list as usual, with the login and with the rules of the section above. So a live change never replaces unsent text, and it waits for the end of a composition. The history screen keeps the version that the user looks at, and a message says that the note changed.
 
-- **Who may listen:** only a person with a login, from the page's own address. A service token is refused. A program asks for `changes` when it needs them.
-- **How long:** a WebSocket ends when the login of its page ends, and after 15 minutes at the latest. The page then connects again and passes the login check again. The end is stored with the WebSocket, so it also holds when the server was not in memory.
+- **Who may listen:** only a person with a login, from the page's own address. A token is refused. A program asks for `changes` when it needs them.
+- **How long:** a WebSocket ends at once when its session of the built-in login is ended. It also ends when the login of its page ends, and after 15 minutes at the latest. The page then connects again and passes the login check again. The end is stored with the WebSocket, so it also holds when the server was not in memory.
 - **After a break:** the page connects again after 1 second, then after twice as long each time, up to 5 minutes. A random part keeps many pages from coming at the same moment. It also connects when the connection returns and when the user comes back. Then it asks for `changes` and compares `check`, so it misses nothing.
 - **A hidden page** closes its WebSocket after 1 minute.
 - **No polling:** once a minute the page sends `ping` to see that the connection still works. Cloudflare's runtime answers it without waking the object. Every other message of a page is ignored, and one above 1000 units ends the WebSocket.
@@ -153,99 +420,3 @@ The search index holds words and no second copy of the texts. A save does not to
 A second search without a change in between writes nothing. The last test of `test/search.test.ts` measures these numbers, each as the mean of 16 saves beside 100 other notes. `rowsWritten` does not count the inner tables of the index, so the test compares their rows before and after. Nearly all words of its long notes differ, so real notes need fewer rows. Cloudflare does not say how it counts the inner rows, so the table counts all of them.
 
 Heavy use is 5,000 to 10,000 saves on a day. 10,000 saves write about 20,000 rows, and removing their answers later costs 10,000 more. When a search follows every second save of a short note, this adds about 45,000 rows. Together this is 75,000, and the free plan allows 100,000 rows on a day. With a 100 KB note, about 900 searches on such a day, each after a new save, would reach the limit. A new WebSocket adds at most a few rows, because it sets an alarm for its end.
-
-## Set up your own copy
-
-You need a Cloudflare account with an active domain and Zero Trust, and a GitHub account. The steps use `notes.example.com` as the address and `your-team` as the Zero Trust team name. Do not commit your own values.
-
-### 1. Deploy the Worker
-
-```sh
-pnpm exec wrangler login
-pnpm run deploy
-```
-
-The Worker has no address yet. Until step 5 it refuses every request.
-
-### 2. Let Access use GitHub
-
-Protect the GitHub account with a passkey first, because it opens your notes.
-
-1. In GitHub, open **Settings**, **Developer Settings**, **OAuth Apps**, and select **New OAuth app**.
-2. Enter `https://your-team.cloudflareaccess.com` as the homepage URL.
-3. Enter `https://your-team.cloudflareaccess.com/cdn-cgi/access/callback` as the redirect URI.
-4. Register the app, and generate a client secret.
-5. In the Cloudflare dashboard, open **Zero Trust**, **Integrations**, **Identity providers**.
-6. Add **GitHub**, and enter the client ID and the client secret.
-
-### 3. Create the Access application
-
-Set the rule on the hostname. Do not turn on Access for the whole Worker, because that rule blocks WebSockets with a 403 error.
-
-1. Open **Zero Trust**, **Access controls**, **Applications**, and select **Create new application**.
-2. Select **Self-hosted and private**, then **Add public hostname**.
-3. Enter `notes.example.com` without a path, so that the rule covers every address of the app.
-4. Create a policy with the action **Allow**. Its only **Include** rule is **Emails** with the address of your own GitHub account, such as `you@example.com`.
-5. Select only GitHub as the identity provider.
-6. Set **Session Duration** to one month.
-7. Create the application.
-8. Copy the **Application Audience (AUD) Tag** from **Additional settings**.
-
-A rule such as **Everyone**, or **Login Methods** with GitHub, lets every GitHub user in. Use neither.
-
-The global session decides how often GitHub asks you again. Open **Access controls**, **Access settings**, and set **Set your global session duration** to one month too.
-
-### 4. Connect the domain
-
-1. Open **Workers & Pages**, and select the Worker `notaloy`.
-2. Open **Settings**, **Domains & Routes**, and select **Add**, then **Custom Domain**.
-3. Enter `notes.example.com`.
-4. Check in the same place that `workers.dev` and **Preview URLs** are off. `wrangler.jsonc` turns both off on each deployment. The Access rule does not cover them.
-5. Turn on **Always Use HTTPS** in the SSL/TLS settings of the domain.
-
-The hostname becomes public in the certificate logs. This does not open the app.
-
-### 5. Tell the Worker about the login
-
-In the **Settings** of the Worker, add two variables of the type text:
-
-| Name | Value |
-|---|---|
-| `TEAM_DOMAIN` | `https://your-team.cloudflareaccess.com` |
-| `POLICY_AUD` | The AUD tag from step 3 |
-
-The Worker checks the signed token of Access on each request. It refuses every request while one of these values is missing or wrong.
-
-### 6. Check it
-
-1. Open `https://notes.example.com` on a phone. After the login with GitHub, you see your notes. The menu behind the three dots says who is signed in.
-2. Open the address in a private window without a login. You see the login page and nothing of the app.
-3. Open the old `workers.dev` address of the Worker. It does not answer.
-
-## Later deployments
-
-`pnpm run deploy` keeps the domain and the variables that you set in the dashboard:
-
-- **Domain:** `wrangler.jsonc` has no `routes`. Cloudflare's [documentation](https://developers.cloudflare.com/workers/wrangler/configuration/#source-of-truth) tells you to leave out `route` and `routes` and to set `workers_dev` to `false` when you manage routes only in the dashboard. Wrangler 4.177 changes custom domains only when the file lists some.
-- **Variables:** `keep_vars` is on. Without it, Wrangler overrides the variables of the dashboard.
-- **Secrets:** Wrangler never deletes a secret during a deployment.
-
-Look at the domain after your first two deployments, because this was read in the documentation and not tested on a real account.
-
-## End a session, for example of a lost phone
-
-1. Open **Zero Trust**, **Access controls**, **Applications**, and edit the application.
-2. Select **Revoke existing tokens**. This signs out every device from this app.
-3. Open **Team & Resources**, **Users**, select your user, and then **Action**, **Revoke**. This ends the global session. Otherwise the phone gets a new token without a login.
-4. In GitHub, open **Settings**, **Sessions**, and end the session of the phone. Otherwise the phone can sign in again through GitHub.
-5. Sign in again on your other devices. Access can refuse this for up to one minute.
-
-A page that is open on the phone can keep its live connection for at most 15 minutes. Over it the page hears only the IDs and versions of changed notes, and no text. It cannot load, search or save anything after its tokens end. The note that is on its screen stays there until the page is closed.
-
-To sign out on the device itself, select **Sign out** in the menu. It opens `https://notes.example.com/cdn-cgi/access/logout`.
-
-## Programs without a browser
-
-A program, such as the Mac app later, uses a service token of Access. Create it in **Access controls**, **Service credentials**, **Service Tokens**. Then add a second policy to the application, with the action **Service Auth** and only this token.
-
-The Worker refuses a write or a WebSocket from another site. It compares the `Origin` header with its own address. A browser always sends this header with such requests. A service token without the header is accepted, because a program does not send it and no browser holds the token. A person without the header is refused. A service token cannot open a WebSocket at all.

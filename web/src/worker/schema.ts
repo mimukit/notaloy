@@ -42,6 +42,18 @@ export const CHANGES = [
      text, content = '', contentless_delete = 1, tokenize = "unicode61 remove_diacritics 2 categories 'L* N* Co Mn Mc'"
    );
    CREATE TABLE searched (number INTEGER PRIMARY KEY, note_id TEXT NOT NULL UNIQUE, text_version INTEGER NOT NULL);`,
+
+  // Only the built-in login uses these two. logins.ts describes them.
+  `CREATE TABLE logins (
+     hash TEXT PRIMARY KEY,          -- of the cookie or the token, which are not stored
+     id TEXT NOT NULL,               -- the name of this row for the page
+     kind TEXT NOT NULL,             -- 'person' for a browser, 'device' for the token of a program
+     name TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     used_at INTEGER NOT NULL,
+     ends_at INTEGER                 -- null for a token
+   ) WITHOUT ROWID;
+   CREATE TABLE wrong_passwords (sender TEXT PRIMARY KEY, paid_at INTEGER NOT NULL) WITHOUT ROWID;`,
 ];
 
 /** Applies the changes that this database does not have yet. */

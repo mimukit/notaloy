@@ -141,6 +141,22 @@ test("a live change leaves an old version on the screen, and a restore does not 
   await expect(last(page)).toHaveText("newer");
 });
 
+test("the history says when another device deletes the note, and a restore brings it back", async ({ page, device }) => {
+  const title = newTitle();
+  let note = await device.create(`# ${title}\nold`);
+  note = await device.save(note, `# ${title}\nnow`);
+  await openAt(page, note.id);
+  await choose(page, "History");
+  await page.getByRole("tab").nth(1).click();
+  await expect(page.getByRole("tabpanel")).toContainText("old");
+  await device.remove(note);
+  await expect(page.locator("#notice")).toHaveText("This note was deleted on another device. Restoring a version brings it back.");
+  await page.getByRole("button", { name: "Restore this version" }).click();
+  await expect(last(page)).toHaveText("old");
+  await expect(state(page)).toHaveText("Saved");
+  expect((await device.read(note.id)).deletedAt).toBeNull();
+});
+
 test("an open note that another device deletes says so, and comes back with Restore or a change", async ({ page, device }) => {
   const title = newTitle();
   const note = await device.create(`# ${title}\nwords`);

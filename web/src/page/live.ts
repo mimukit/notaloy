@@ -1,6 +1,6 @@
 // Listens to the server, so that the page learns of each change at once. It knows only the IDs and versions of notes.
 // `README.md` describes the rules under "Live updates".
-import { type Changes, checkOf, type News, PING, PONG, TIME_IS_UP } from "../shared/api.ts";
+import { type Changes, checkOf, LOGIN_ENDED, type News, PING, PONG, TIME_IS_UP } from "../shared/api.ts";
 import type { Failure } from "./outbox.ts";
 
 /** The part of a WebSocket that this file needs. */
@@ -22,6 +22,8 @@ interface Parts {
   onNews: (id: string, version: number) => void;
   /** The connection is there, and `versions` has every note of the server. Anything may have changed since the last time. */
   onCaughtUp: () => void;
+  /** Somebody ended the login of this page. */
+  onLoginEnded: () => void;
 }
 
 export class Live {
@@ -74,7 +76,12 @@ export class Live {
     this.#waiting = [];
     this.#since = Date.now();
     this.#expectAnswer();
-    socket.onclose = ({ code }) => this.#socket === socket && this.#end(code);
+    socket.onclose = ({ code }) => {
+      if (this.#socket !== socket) return;
+      if (code !== LOGIN_ENDED) return this.#end(code);
+      this.stop();
+      this.#parts.onLoginEnded();
+    };
     socket.onmessage = ({ data }) => {
       if (this.#socket !== socket) return;
       clearTimeout(this.#late);

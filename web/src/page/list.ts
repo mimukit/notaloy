@@ -139,7 +139,8 @@ export class NoteList {
       this.#found = answer;
       this.#searching = false;
       this.#draw();
-      if (this.#openFirst) this.#rows.querySelector("a")?.click();
+      // The list can be closed by now.
+      if (this.#openFirst && this.#search.offsetParent) this.#rows.querySelector("a")?.click();
       this.#openFirst = false;
     }, pause);
   }
@@ -201,7 +202,10 @@ export class NoteList {
     const inSearch = document.activeElement === this.#search;
     const rows = [...this.#rows.querySelectorAll<HTMLElement>("a, button")];
     // Chrome would first empty the field.
-    if (inSearch && event.key === "Escape" && !event.isComposing) return this.actions.escape(event);
+    if (inSearch && event.key === "Escape" && !event.isComposing) {
+      this.#openFirst = false;
+      return this.actions.escape(event);
+    }
     if (inSearch && event.key === "Enter" && !event.isComposing) {
       // The rows still belong to the words from before.
       if (this.#searching) this.#openFirst = true;

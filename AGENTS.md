@@ -15,7 +15,7 @@ Notaloy is a macOS quick-note app. Blood 0.0.25 holds the logic, and a thin Obje
 | Build the Markdown rules for `web/`, needs `brew install lld` | `scripts/wasm.sh` |
 | Install the packages of `web/` | `cd web && pnpm install && pnpm exec playwright install chromium` |
 | Only the checks of `web/` | `cd web && pnpm run check` |
-| Run the web app on this Mac, signed in, on port 8787 | `cd web && pnpm run dev` |
+| Run the web app on this Mac, signed in, on port 8787 | `cd web && pnpm run dev`. With `--login password` it has the built-in login |
 
 Run `scripts/wasm.sh` after each change to `src/markdown.blood`, and commit `web/markdown/`. Cloudflare's build has no Blood compiler, so the compiled file is in the repository. `scripts/test.sh` fails when it is old.
 
@@ -56,7 +56,8 @@ The app must stay at or below 15 MB physical footprint after 5 minutes hidden, w
 | File in `web/` | Job |
 |---|---|
 | `src/worker/index.ts` | Checks every request, then answers it or passes it on |
-| `src/worker/login.ts`, `access.ts` | Who sent a request. The only place that knows about Cloudflare Access |
+| `src/worker/login.ts`, `access.ts` | Who sent a request, and which login counts. `access.ts` is the only place that knows about Cloudflare Access |
+| `src/worker/password.ts`, `logins.ts` | The built-in login: the sign-in page, cookies and tokens. Its rows, and the limit on wrong passwords |
 | `src/worker/responses.ts` | Security headers, and the files of the page |
 | `src/worker/api.ts` | The addresses of the API, and the check of every value in a request |
 | `src/worker/notebook.ts`, `schema.ts` | The Durable Object: the only code that reads and writes notes, and its tables |
@@ -68,7 +69,7 @@ The app must stay at or below 15 MB physical footprint after 5 minutes hidden, w
 | `src/page/outbox.ts` | Brings typed text to the server and loses none. Knows neither the page nor the browser |
 | `src/page/store.ts`, `server.ts` | IndexedDB and Web Locks, and the requests with the meaning of each answer |
 | `src/page/live.ts` | The WebSocket of the page: when it connects, and what it missed. Knows only IDs and versions |
-| `src/page/note.ts`, `list.ts`, `history.ts` | The three screens |
+| `src/page/note.ts`, `list.ts`, `history.ts`, `logins.ts` | The three screens, and the list of sessions and tokens |
 | `src/page/editor.ts`, `marks.ts`, `line-endings.ts` | The editor, its hidden marks, and the line breaks of the note |
 | `src/page/style.css`, `screens.css`, `editor.css` | The look, from `native/theme.m` |
 | `markdown/` | Made by `scripts/wasm.sh`. Do not edit it |
@@ -77,11 +78,16 @@ The app must stay at or below 15 MB physical footprint after 5 minutes hidden, w
 
 - `web/` uses nothing outside `web/` when it is built or runs.
 - The Worker sees every request before a file is served, and refuses it without a valid login. Never add a way around the login, also not for development.
-- `web/README.md` describes the API and how the server treats conflicts, repeated saves and deleted notes. Update it with the code.
+- One value of Access chooses Access, and then the password opens nothing. Half of the settings refuses every request. Keep it so in `loginFor`.
+- Store only hashes of cookies and tokens, made with `hashOf`. The password is their key, so a new password ends them all.
+- `Logins.check` looks at the limit and counts a wrong password without waiting in between. Keep it synchronous, or many passwords at the same time pass the limit.
+- A new API address that only a person may use needs `"person"` or `"session"` in its `route()`.
+- `workers_dev` and `preview_urls` stay `false` in `wrangler.jsonc`, because the rule of Access does not cover those addresses.
+- `web/README.md` is the guide for people who set up their own copy, with the development part at its end. It describes the API and how the server treats conflicts, repeated saves and deleted notes. Update it with the code.
 - Every write goes through `#once` in `notebook.ts`, which makes it safe to repeat. A refusal is a returned value and not an error, because the text of an error can reach a log.
 - Typed text goes only through a `Draft` of `outbox.ts`, also the text of an uploaded file. The browser keeps note text only while the server may not have it.
 - A text of the server reaches the editor only through `Draft.follow`: it must be newer, without unsent text and without a composition. Report every text that the server has with `Outbox.heard` or `Outbox.wrote`, and ask for a newer one with `Outbox.follow`.
-- The WebSocket carries IDs and versions, and never text. The page reads the note as usual. A socket ends with its login and after 15 minutes at the latest.
+- The WebSocket carries IDs and versions, and never text. The page reads the note as usual. A socket ends with its login, at once when its session is ended, and after 15 minutes at the latest.
 - A save does not touch the search index. `SearchIndex.update()` compares `text_version` before each search, so a new way to change a text needs a new `text_version` and nothing else. Whatever removes a note for good must call `forget()`.
 - Never build a search query from raw text. Use `queryFor()`.
 - Change the text of an open editor only with `load()`. `setState` of CodeMirror loses keys in Chrome on Android.
