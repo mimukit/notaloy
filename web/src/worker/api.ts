@@ -1,12 +1,13 @@
-import { MAX_NOTE, type Problem, type Refusal } from "../shared/api";
+import { MAX_NOTE, MAX_WORDS, type Problem, type Refusal } from "../shared/api";
 import type { Env } from "./env";
 import type { Visitor } from "./login";
-import type { Notebook } from "./notebook";
+import { LIVE_UNTIL, type Notebook } from "./notebook";
 
 const PROBLEMS: Record<Problem, [status: number, message: string]> = {
   "bad-request": [400, "This request has a missing or wrong value."],
   "not-unicode": [400, "This text is not valid Unicode, so it was not saved."],
   "not-found": [404, "Not found"],
+  gone: [410, "This note was deleted more than 30 days ago."],
   "wrong-method": [405, "This address does not know this method."],
   changed: [409, "This note has a newer text, so nothing was done."],
   "save-id-used": [409, "This save ID belongs to another write, so nothing was saved. Send it again with a new ID."],
@@ -24,6 +25,7 @@ interface Body {
   save: string;
   base: number;
   text: string;
+  words: string;
 }
 
 // JSON can write one byte of text as six, such as `\u0001`.
@@ -56,6 +58,7 @@ const CHECKS: Record<keyof Body, (value: unknown) => Problem | null> = {
     if (!value.isWellFormed()) return "not-unicode";
     return new TextEncoder().encode(value).length > MAX_NOTE ? "too-large" : null;
   },
+  words: (value) => (typeof value === "string" && value.length <= MAX_WORDS && value.isWellFormed() ? null : "bad-request"),
 };
 
 async function readBody(request: Request, needs: (keyof Body)[]): Promise<Body | Refusal> {
@@ -108,6 +111,8 @@ const ROUTES = [
   route("POST", "/api/notes/:id/versions/:version/restore", ["save", "base"], ({ notebook, id, version, body }) =>
     notebook.restoreVersion(id, version, body.save, body.base),
   ),
+  // Not in the address, because an address can reach a log.
+  route("POST", "/api/search", ["words"], ({ notebook, body }) => notebook.search(body.words)),
   route("GET", "/api/deleted", [], ({ notebook }) => notebook.deleted()),
   route("GET", "/api/changes/:version", [], ({ notebook, version }) => notebook.changes(version)),
   route("GET", "/api/download", [], ({ notebook }) => notebook.download()),
@@ -133,10 +138,14 @@ export const isWebSocket = (request: Request) => request.headers.get("Upgrade")?
 /** Answers a request to `/api/`. Its sender has a valid login. */
 export async function api(request: Request, url: URL, env: Env, visitor: Visitor): Promise<Response> {
   const notebook = env.NOTEBOOK.getByName("notebook");
-  if (url.pathname === "/api/me" && request.method === "GET") return Response.json(visitor);
+  if (url.pathname === "/api/me" && request.method === "GET") return Response.json({ kind: visitor.kind, name: visitor.name });
   if (url.pathname === "/api/live") {
     if (!isWebSocket(request)) return new Response("This address needs a WebSocket.", { status: 426 });
-    return notebook.fetch(request);
+    // A program asks for changes when it needs them. Only the page listens.
+    if (visitor.kind !== "person") return new Response("Only the page can open a WebSocket.", { status: 403 });
+    const onward = new Request(request);
+    onward.headers.set(LIVE_UNTIL, String(visitor.until));
+    return notebook.fetch(onward);
   }
   try {
     return await notes(request, url.pathname, notebook);

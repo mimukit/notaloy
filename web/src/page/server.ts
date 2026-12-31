@@ -1,5 +1,5 @@
 // Asks the server. Every answer that is not from the app itself, such as the login page of Access, means something here.
-import type { Note, NoteList, OldVersion, Problem, Written } from "../shared/api.ts";
+import type { Changes, Found, Note, NoteList, OldVersion, Problem, Written } from "../shared/api.ts";
 import type { Failure, Server, Write } from "./outbox.ts";
 
 /** A normal page load. Without a valid login it goes through the login page first. */
@@ -81,6 +81,9 @@ export const api = {
   },
   me: () => ask<{ name: string }>("GET", "me", ({ name }) => typeof name === "string"),
   list: () => ask<NoteList>("GET", "notes", isList),
+  search: (words: string) => ask<Found>("POST", "search", (body) => isList(body) && typeof body.more === "boolean", { words }),
+  changes: (since: number) =>
+    ask<Changes>("GET", `changes/${since}`, (body) => isList(body) && Array.isArray(body.removed) && Number.isSafeInteger(body.number) && typeof body.check === "string"),
   deleted: () => ask<NoteList>("GET", "deleted", isList),
   read: (id: string) => ask<Note>("GET", `notes/${id}`, (body) => isKnown(body) && body.id === id && typeof body.text === "string"),
   remove: (id: string, base: number) => act(id, "delete", base),

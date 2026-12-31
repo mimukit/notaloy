@@ -1,7 +1,7 @@
 import { test as base, devices, expect, type Page } from "@playwright/test";
 import { unzipSync } from "fflate";
 import { readFileSync } from "node:fs";
-import { choose, Device, editor, newTitle, openAt, state } from "./app.ts";
+import { choose, deafen, Device, editor, newTitle, openAt, openList, state } from "./app.ts";
 
 const test = base.extend<{ device: Device }>({
   device: async ({ request, baseURL }, use) => use(new Device(request, baseURL!)),
@@ -13,12 +13,6 @@ const test = base.extend<{ device: Device }>({
 const isPhone = () => test.info().project.name === "phone";
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 const row = (page: Page, title: string) => page.locator("#rows").getByRole("link", { name: title });
-
-/** On a phone this is a screen, and on a desktop a panel. */
-async function openList(page: Page) {
-  await page.getByRole("button", { name: "All notes" }).click();
-  await expect(page.getByPlaceholder("Search notes")).toBeVisible();
-}
 
 test("a note made on a phone opens on a desktop", async ({ browser, baseURL }) => {
   const title = newTitle();
@@ -84,7 +78,7 @@ test("the panel works with the keyboard alone", async ({ page, device }) => {
   await expect(page.getByRole("dialog")).toBeHidden();
   await openList(page);
   await page.keyboard.type("no such words");
-  await expect(page.getByText("No title or preview has these words.")).toBeVisible();
+  await expect(page.getByText("No note has these words.")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(editor(page)).toBeFocused();
@@ -115,6 +109,7 @@ test("a deleted note is in its list for 30 days and can be restored", async ({ p
 });
 
 test("a delete does not take a newer text of another device", async ({ page, device }) => {
+  await deafen(page);
   const title = newTitle();
   const note = await device.create(`# ${title}\n`);
   await openAt(page, note.id);

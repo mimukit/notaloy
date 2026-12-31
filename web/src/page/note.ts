@@ -5,8 +5,9 @@ import type { Draft, Trouble } from "./outbox.ts";
 import { SIGN_IN } from "./server.ts";
 
 const KEPT = "The text is kept in this browser.";
-const STATES: Record<"saved" | "sending" | Trouble, string> = {
+const STATES: Record<"saved" | "deleted" | "sending" | Trouble, string> = {
   saved: "Saved",
+  deleted: "Deleted",
   sending: "Sending…",
   offline: "Not sent. ",
   failed: "Not sent. ",
@@ -21,11 +22,13 @@ export class NoteScreen {
   draft: Draft | null = null;
   #editor: Editor | null = null;
   #shown = "";
+  #lineShown = "";
 
   constructor(
     readonly markdown: Markdown,
     /** Whether the other note of a conflict can be opened. */
     readonly exists: (id: string) => boolean,
+    readonly restore: (id: string) => void,
   ) {
     // The space below the text belongs to the note.
     byId("text").addEventListener("mousedown", (event) => {
@@ -83,26 +86,33 @@ export class NoteScreen {
     return this.markdown.title(this.draft?.text ?? "");
   }
 
+  /** What happened to the whole note. The same words again would make a screen reader say them again. */
+  #showLine({ id, deleted, conflictOf }: Draft): void {
+    const conflict = conflictOf !== null && this.exists(conflictOf) ? conflictOf : null;
+    const shown = [id, deleted, conflict].join();
+    if (shown === this.#lineShown) return;
+    this.#lineShown = shown;
+    const parts: (Node | string)[] = [];
+    if (deleted === "deleted") {
+      const button = make("button", {}, "Restore");
+      button.addEventListener("click", () => this.restore(id!));
+      parts.push("This note is deleted. A change brings it back. ", button);
+    } else if (deleted) parts.push("This note was deleted for good. A change brings it back.");
+    else if (conflict) parts.push("This note also changed on another device. You are typing in a copy. ", make("a", { href: `#${conflict}` }, "Open the other version"));
+    byId("conflict").replaceChildren(...parts);
+  }
+
   showState(): void {
     const { draft } = this;
     if (!draft) return;
-    const conflict = draft.conflictOf !== null && this.exists(draft.conflictOf) ? draft.conflictOf : "";
-    const line = byId("conflict");
-    if ((line.dataset.of ?? "") !== conflict) {
-      line.dataset.of = conflict;
-      line.replaceChildren(
-        ...(conflict
-          ? ["This note also changed on another device. You are typing in a copy. ", make("a", { href: `#${conflict}` }, "Open the other version")]
-          : []),
-      );
-    }
+    this.#showLine(draft);
     const { broken, kept } = draft;
-    const state = draft.id === null && !draft.unsent ? "new" : draft.state;
+    const state = draft.id === null && !draft.unsent ? "new" : draft.deleted && !draft.unsent ? "deleted" : draft.state;
     const shown = [state, broken, kept].join();
     if (shown === this.#shown) return;
     this.#shown = shown;
     const text = broken ? "Not sent, and not kept in this browser. Leave the page open. " : state === "new" ? "" : STATES[state];
-    const bad = broken || !["new", "saved", "sending"].includes(state);
+    const bad = broken || !["new", "saved", "deleted", "sending"].includes(state);
     const element = byId("state");
     element.toggleAttribute("data-bad", bad);
     element.replaceChildren(text);

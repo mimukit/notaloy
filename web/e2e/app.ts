@@ -43,3 +43,14 @@ export async function choose(page: Page, item: string) {
   await page.getByRole("button", { name: "Menu" }).click();
   await page.getByRole("menuitem", { name: item }).click();
 }
+
+/** From a note to the list. On a phone this is a screen, and on a desktop a panel. */
+export async function openList(page: Page) {
+  // A page that still opens its first note would close the panel again.
+  await editor(page).waitFor();
+  await page.getByRole("button", { name: "All notes" }).click();
+  await expect(page.getByPlaceholder("Search notes")).toBeVisible();
+}
+
+/** The page hears nothing of a change, as in a network that blocks WebSockets. */
+export const deafen = (page: Page) => page.routeWebSocket("**/api/live", () => {});

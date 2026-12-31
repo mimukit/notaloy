@@ -10,8 +10,11 @@ const visitor = (jwt: string, check = login) =>
 beforeEach(() => void outgoing.mockClear());
 
 test("a person and a service token are let in", async () => {
-  expect(await visitor(await token(PERSON))).toEqual({ kind: "person", name: "you@example.com" });
-  expect(await visitor(await token(DEVICE))).toEqual({ kind: "device", name: "0123.access" });
+  const until = (Math.floor(Date.now() / 1000) + 60) * 1000;
+  const person = await visitor(await token(PERSON));
+  expect(person).toEqual({ kind: "person", name: "you@example.com", until: expect.any(Number) });
+  expect(Math.abs(person!.until - until)).toBeLessThanOrEqual(1000);
+  expect(await visitor(await token(DEVICE))).toMatchObject({ kind: "device", name: "0123.access" });
 });
 
 test("a token without a name is refused", async () => {

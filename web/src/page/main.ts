@@ -4,7 +4,8 @@ import { byId, make, moveFocus } from "./dom.ts";
 import { loadMarkdown } from "./editor.ts";
 import { count, readFile } from "./files.ts";
 import { HistoryScreen } from "./history.ts";
-import { entries, NoteList } from "./list.ts";
+import { NoteList } from "./list.ts";
+import { Live } from "./live.ts";
 import { NoteScreen } from "./note.ts";
 import { type Draft, type Failure, isNew, Outbox, within } from "./outbox.ts";
 import { api, failed, SIGN_IN, SIGN_OUT, unclear } from "./server.ts";
@@ -42,21 +43,26 @@ const outbox: Outbox = new Outbox({
     if (listShown()) drawList();
     showDanger();
   },
-  onWritten(draft, { id }, before) {
+  onWritten(draft, { id, outcome }, before) {
     if (before === null) became.set(draft.key, id);
-    // A new note has its ID now, or a conflict made a copy. While another note opens, the address is that of the other.
+    else if (outcome !== "conflict" && before !== id) became.set(before, id);
+    // A new note has its ID now, a conflict made a copy, or the server had lost the note. While another note opens, the address is that of the other.
     const { screen, name } = place();
     if (draft === note.draft && id !== before && (name === draft.key || name === before)) {
       history.replaceState(history.state, "", `#${id}${screen === "history" ? "/history" : ""}`);
     }
     if (listShown()) void loadList();
   },
-  onReplaced: (draft) => draft === note.draft && note.reload(),
+  onReplaced(draft) {
+    if (draft !== note.draft) return;
+    note.reload();
+    if (screen === "history") say(["This note changed on another device. Open its history again to see the newer text."]);
+  },
   tell: (id, { version, text }) => otherTabs.postMessage({ id, version, text }),
 });
 otherTabs.addEventListener("message", ({ data }) => outbox.heard(data.id, data));
-const note = new NoteScreen(markdown, (id) => !notes || notes.some((other) => other.id === id));
-const list = new NoteList({
+const note = new NoteScreen(markdown, (id) => !notes || notes.some((other) => other.id === id), (id) => void restore(id));
+const list = new NoteList(markdown, {
   open: openRow,
   restore: (id) => void restore(id),
   end: () => showList(listed === "notes" ? "deleted" : "notes"),
@@ -64,6 +70,19 @@ const list = new NoteList({
     if (!panel.open) return;
     event.preventDefault();
     panel.close();
+  },
+});
+const live = new Live({
+  connect: () => new WebSocket(`${location.origin.replace("http", "ws")}/api/live`),
+  changes: api.changes,
+  onNews(id, version) {
+    void outbox.news(id, version);
+    refreshList();
+  },
+  onCaughtUp() {
+    const { id, base } = note.draft ?? {};
+    if (id && live.versions.get(id) !== base) void outbox.follow(id);
+    refreshList();
   },
 });
 const old = new HistoryScreen(markdown, { restore: ({ version }, text) => void restoreVersion(version, text), fail: (failure) => explain(failure, "This version cannot be shown.") });
@@ -86,6 +105,7 @@ const REASONS: Partial<Record<Failure["error"], string>> = {
   offline: "There is no connection.",
   changed: "It changed on another device.",
   "not-found": "It does not exist any more.",
+  gone: "It was deleted for good.",
 };
 
 function explain({ error }: Failure, what: string): void {
@@ -143,7 +163,7 @@ async function show(message: Message | null = null): Promise<void> {
   if (panel.open) panel.close();
   say(message);
   let { screen: wanted, name } = place();
-  const id = isNew(name) && became.get(name);
+  const id = became.get(name);
   if (id) history.replaceState(history.state, "", `#${(name = id)}`);
 
   if (wanted === "home" || wanted === "deleted") {
@@ -181,12 +201,11 @@ async function show(message: Message | null = null): Promise<void> {
       draft = outbox.find(name);
       if (!draft) {
         if (failed(found)) {
-          if (found.error === "not-found") return go("", { replace: true, message: ["This note does not exist any more."] });
+          if (found.error === "not-found" || found.error === "gone") return go("", { replace: true, message: ["This note does not exist any more."] });
           return explain(found, "This note cannot be opened.");
         }
         draft = outbox.open(found);
         draft.conflictOf = found.conflictOf;
-        if (found.deletedAt !== null) say(["This note is deleted. A change brings it back.", { label: "Restore", run: () => void restore(found.id) }]);
       }
     }
     // An unsent copy does not know its first note after a new start.
@@ -210,7 +229,7 @@ async function show(message: Message | null = null): Promise<void> {
   if (mine !== turn) return;
   setScreen("history");
   scrollTo(0, 0);
-  const shown = old.show(draft.id, draft.text);
+  const shown = old.show(draft.id, draft.base, draft.text);
   old.focus();
   await shown;
 }
@@ -258,7 +277,18 @@ const listShown = () => panel.open || screen === "list" || screen === "deleted";
 
 function drawList(): void {
   if (listed === "deleted") list.showDeleted(deleted);
-  else list.showNotes(notes && entries(notes, outbox.unsent(), markdown), panel.open ? (note.draft?.id ?? note.draft?.key ?? null) : null);
+  else list.showNotes(notes, outbox.unsent(), panel.open ? (note.draft?.id ?? note.draft?.key ?? null) : null);
+}
+
+let refreshing: ReturnType<typeof setTimeout> | undefined;
+/** Loads the visible list again, once for many changes that come together. */
+function refreshList(): void {
+  clearTimeout(refreshing);
+  refreshing = setTimeout(() => {
+    if (!listShown()) return;
+    void loadList();
+    if (listed === "notes") list.searchAgain();
+  }, 100);
 }
 
 let loads = 0;
@@ -285,6 +315,7 @@ function showList(what: typeof listed): void {
   drawList();
   if (panel.open) list.focus();
   void loadList();
+  if (what === "notes") list.searchAgain();
 }
 
 function openPanel(what: typeof listed): void {
@@ -382,7 +413,7 @@ async function restoreVersion(version: number, text: string): Promise<void> {
   const { draft } = note;
   if (!draft?.id) return;
   const { id } = draft;
-  const answer = await api.restoreVersion(id, version, draft.base);
+  const answer = await api.restoreVersion(id, version, old.base);
   if (failed(answer)) {
     explainAction(answer, "the version", "restored");
     return outbox.follow(id);
@@ -435,19 +466,26 @@ let waking: ReturnType<typeof setTimeout> | undefined;
 /** The user comes back to this page, or the connection does. The browser often says both at the same time. */
 function wake(): void {
   if (document.visibilityState === "hidden") return;
+  live.wake();
   outbox.wake();
   clearTimeout(waking);
   waking = setTimeout(() => {
     void outbox.adopt();
     follow();
-    if (listShown()) void loadList();
+    refreshList();
   }, 50);
 }
 
 addEventListener("popstate", () => void show());
 addEventListener("online", wake);
+// The browser would find out much later that the connection is gone.
+addEventListener("offline", () => live.stop());
 addEventListener("focus", wake);
-document.addEventListener("visibilitychange", () => (document.visibilityState === "hidden" ? outbox.hide() : wake()));
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "hidden") return wake();
+  outbox.hide();
+  live.hide();
+});
 addEventListener("pagehide", () => outbox.hide());
 addEventListener("beforeunload", (event) => outbox.unsafe && event.preventDefault());
 phone.addEventListener("change", () => void show());
@@ -458,3 +496,4 @@ void api.me().then((login) => {
 });
 // First the unsent texts of the last visit, so that a note opens with its newest text.
 await show((await adopted) ? null : ["This browser cannot keep unsent text. Leave the page open until a note says Saved."]);
+if (document.visibilityState !== "hidden") live.wake();

@@ -5,6 +5,8 @@ import type { Env } from "./env";
 export interface Visitor {
   kind: "person" | "device";
   name: string;
+  /** When the login ends, in milliseconds since 1970. */
+  until: number;
 }
 
 /** Says who sent a request, or null when it has no valid login. */

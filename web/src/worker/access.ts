@@ -40,9 +40,10 @@ export function accessLogin(teamDomain: string | undefined, policyAud: string | 
         audience,
         requiredClaims: ["exp"],
       });
-      if (typeof payload.email === "string" && payload.email) return { kind: "person", name: payload.email };
+      const until = payload.exp! * 1000;
+      if (typeof payload.email === "string" && payload.email) return { kind: "person", name: payload.email, until };
       // A service token has no email address. Its client ID is the common name.
-      if (typeof payload.common_name === "string" && payload.common_name) return { kind: "device", name: payload.common_name };
+      if (typeof payload.common_name === "string" && payload.common_name) return { kind: "device", name: payload.common_name, until };
       return null;
     } catch {
       // A bad token, or keys that cannot be fetched. Never log the token.

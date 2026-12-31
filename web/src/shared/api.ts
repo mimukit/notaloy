@@ -44,6 +44,29 @@ export async function checkOf(notes: Pick<NoteSummary, "id" | "version">[]): Pro
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** How many UTF-16 units the words of a search may have, and how many notes it finds. */
+export const MAX_WORDS = 200;
+export const SEARCH_LIMIT = 50;
+
+/** The answer to a search, the newest text first. Here `preview` is the line with a found word. */
+export interface Found {
+  notes: NoteSummary[];
+  /** More notes than these have the words. */
+  more: boolean;
+}
+
+/** What the server says over the WebSocket. It never holds a part of a note. */
+export type News =
+  | { type: "hello" }
+  /** The note has this version now. With `removed` it is gone for good. */
+  | { type: "changed"; id: string; version: number; removed?: true };
+
+/** The page sends the first word to see that its connection still works, and the runtime answers with the second. */
+export const PING = "ping";
+export const PONG = "pong";
+/** The code of a WebSocket that ends because of its age. A new one passes the login check again. */
+export const TIME_IS_UP = 4001;
+
 export interface OldVersion {
   version: number;
   /** When this text was new. */
@@ -59,7 +82,7 @@ export interface Written {
   conflictOf?: string;
 }
 
-export type Problem = "bad-request" | "changed" | "failed" | "not-found" | "not-unicode" | "save-id-used" | "too-large" | "wrong-method";
+export type Problem = "bad-request" | "changed" | "failed" | "gone" | "not-found" | "not-unicode" | "save-id-used" | "too-large" | "wrong-method";
 
 export interface Refusal {
   error: Problem;

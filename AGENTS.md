@@ -60,12 +60,14 @@ The app must stay at or below 15 MB physical footprint after 5 minutes hidden, w
 | `src/worker/responses.ts` | Security headers, and the files of the page |
 | `src/worker/api.ts` | The addresses of the API, and the check of every value in a request |
 | `src/worker/notebook.ts`, `schema.ts` | The Durable Object: the only code that reads and writes notes, and its tables |
+| `src/worker/search.ts` | The search index, the search query and the found line |
 | `src/worker/names.ts`, `zip.ts` | The file names of notes, and the download |
 | `src/shared/api.ts` | The types that the page and the Worker share |
 | `src/shared/markdown.ts` | Calls the compiled Markdown rules. Works in the page and in the Worker |
 | `src/page/main.ts` | What each address shows, and what each button does |
 | `src/page/outbox.ts` | Brings typed text to the server and loses none. Knows neither the page nor the browser |
 | `src/page/store.ts`, `server.ts` | IndexedDB and Web Locks, and the requests with the meaning of each answer |
+| `src/page/live.ts` | The WebSocket of the page: when it connects, and what it missed. Knows only IDs and versions |
 | `src/page/note.ts`, `list.ts`, `history.ts` | The three screens |
 | `src/page/editor.ts`, `marks.ts`, `line-endings.ts` | The editor, its hidden marks, and the line breaks of the note |
 | `src/page/style.css`, `screens.css`, `editor.css` | The look, from `native/theme.m` |
@@ -79,9 +81,12 @@ The app must stay at or below 15 MB physical footprint after 5 minutes hidden, w
 - Every write goes through `#once` in `notebook.ts`, which makes it safe to repeat. A refusal is a returned value and not an error, because the text of an error can reach a log.
 - Typed text goes only through a `Draft` of `outbox.ts`, also the text of an uploaded file. The browser keeps note text only while the server may not have it.
 - A text of the server reaches the editor only through `Draft.follow`: it must be newer, without unsent text and without a composition. Report every text that the server has with `Outbox.heard` or `Outbox.wrote`, and ask for a newer one with `Outbox.follow`.
+- The WebSocket carries IDs and versions, and never text. The page reads the note as usual. A socket ends with its login and after 15 minutes at the latest.
+- A save does not touch the search index. `SearchIndex.update()` compares `text_version` before each search, so a new way to change a text needs a new `text_version` and nothing else. Whatever removes a note for good must call `forget()`.
+- Never build a search query from raw text. Use `queryFor()`.
 - Change the text of an open editor only with `load()`. `setState` of CodeMirror loses keys in Chrome on Android.
 - Say "kept in this browser" only when `Draft.kept` is true.
-- A test in `e2e/` makes its own notes with `newTitle()`, because all tests share one server. It moves the clock of the page and does not wait.
+- A test in `e2e/` makes its own notes with `newTitle()`, because all tests share one server. It moves the clock of the page and does not wait. A test about a change that the page must not hear at once calls `deafen()` first.
 - Note text never becomes HTML. The content security policy blocks it too.
 - Do not change the decorations of the editor while an input method composes.
 

@@ -1,5 +1,5 @@
 import { test as base, expect } from "@playwright/test";
-import { Device, editor, newTitle, openAt, state } from "./app.ts";
+import { deafen, Device, editor, newTitle, openAt, state } from "./app.ts";
 
 const test = base.extend<{ device: Device }>({
   device: async ({ request, baseURL }, use) => use(new Device(request, baseURL!)),
@@ -160,6 +160,7 @@ test("two tabs with the same note keep both texts", async ({ page, device, conte
 });
 
 test("a conflict leaves the user in the copy, with a link to the other version", async ({ page, device }) => {
+  await deafen(page);
   const title = newTitle();
   const note = await device.create(`# ${title}\n`);
   await openAt(page, note.id);
@@ -217,6 +218,7 @@ test("a browser that cannot keep text says so and warns before the page closes",
 });
 
 test("a change from another device shows when the user comes back, and never over unsent text", async ({ page, device, context }) => {
+  await deafen(page);
   const title = newTitle();
   let note = await device.create(`# ${title}\n`);
   await openAt(page, note.id);

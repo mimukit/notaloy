@@ -1,5 +1,5 @@
 import { test as base, expect, type Page } from "@playwright/test";
-import { choose, Device, editor, newTitle, openAt, state } from "./app.ts";
+import { choose, deafen, Device, editor, newTitle, openAt, state } from "./app.ts";
 import { compose } from "./note.ts";
 
 const test = base.extend<{ device: Device }>({
@@ -89,6 +89,7 @@ test("a text from another device never cuts an emoji or a Bangla letter at the c
 });
 
 test("a late answer never puts an old text over a saved one", async ({ page, device }) => {
+  await deafen(page);
   const title = newTitle();
   const { id } = await device.create(`# ${title}\none`);
   await openAt(page, id);
@@ -247,6 +248,7 @@ test("a reload of an empty new note gives an empty new note", async ({ page }) =
 });
 
 test("a save that ends while another note opens leaves the address alone", async ({ page, device }) => {
+  await deafen(page);
   const one = await device.create(`# ${newTitle("One")}\n`);
   await device.save(one, "# newer\n");
   const two = await device.create(`# ${newTitle("Two")}\nof two`);

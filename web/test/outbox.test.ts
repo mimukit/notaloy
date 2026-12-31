@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { MAX_NOTE } from "../src/shared/api";
+import { MAX_NOTE, type Note, type Written } from "../src/shared/api";
 import type { Draft } from "../src/page/outbox";
 import { Browser, type Tab, type Weather } from "./browser";
 
@@ -255,6 +255,54 @@ test("after an emergency restore a read ends, and gives the older note", async (
   draft.edit("newest");
   await pass(3000);
   expect(texts()).toEqual(["start", "newest"]);
+});
+
+test("a saved text that an emergency restore took away goes out again by itself, once for all tabs", async () => {
+  const { tab, id, draft } = await openNote("words");
+  const second = browser.tab();
+  const other = second.outbox.open({ id, version: draft.base, text: "words" });
+  browser.server.notes.delete(id);
+  await Promise.all([tab.outbox.follow(id), second.outbox.follow(id), pass(3000)]);
+  expect([texts(), draft.state, other.state]).toEqual([["words"], "saved", "saved"]);
+  expect([draft.id, other.id]).toEqual([...browser.server.notes.keys(), ...browser.server.notes.keys()]);
+  expect(draft.id).not.toBe(id);
+});
+
+test("after an emergency restore to an older text the page keeps its own as a copy", async () => {
+  const { tab, id, draft } = await openNote();
+  const { version } = browser.server.notes.get(id)!;
+  draft.edit("newer");
+  await pass(2200);
+  Object.assign(browser.server.notes.get(id)!, { version, text: "start" });
+  await Promise.all([tab.outbox.follow(id), pass(1000)]);
+  expect([texts(), draft.text, draft.state, draft.conflictOf]).toEqual([["start", "newer"], "newer", "saved", id]);
+});
+
+test("a deleted note does not come back without a change of its text", async () => {
+  const { tab, id, draft } = await openNote();
+  const { version } = browser.server.notes.get(id)!;
+  const read = vi.spyOn(browser.server, "read");
+  read.mockReturnValue({ ...browser.server.read(id), version: version + 1, deletedAt: 1 } as Note);
+  await Promise.all([tab.outbox.follow(id), pass(1000)]);
+  expect(draft.deleted).toBe("deleted");
+  read.mockReturnValue({ error: "gone" });
+  await Promise.all([tab.outbox.follow(id), pass(1000)]);
+  expect([draft.deleted, draft.text, browser.server.arrived]).toEqual(["gone", "start", []]);
+});
+
+test("the news of its own save makes a tab read nothing, and the news of another device does", async () => {
+  const { tab, id, draft } = await openNote();
+  const read = vi.spyOn(browser.server, "read");
+  draft.edit("mine");
+  await pass(2045);
+  // The news comes before the answer.
+  const { version } = browser.server.notes.get(id)!;
+  expect(draft.base).toBeLessThan(version);
+  await Promise.all([tab.outbox.news(id, version), pass(1000)]);
+  expect([draft.base, read.mock.calls.length]).toEqual([version, 0]);
+  const theirs = browser.server.write({ save: "other", id, base: version, text: "theirs" }) as Written;
+  await Promise.all([tab.outbox.news(id, theirs.version), pass(1000)]);
+  expect([draft.text, read.mock.calls.length]).toEqual(["theirs", 1]);
 });
 
 test("a newer text that comes during typing shows after the save, and an older one never", async () => {

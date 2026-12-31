@@ -1,7 +1,8 @@
-import type { NoteSummary } from "../shared/api.ts";
+import { type Found, MAX_WORDS, type NoteSummary, SEARCH_LIMIT } from "../shared/api.ts";
 import type { Markdown } from "../shared/markdown.ts";
 import { byId, make, moveFocus } from "./dom.ts";
-import type { Draft } from "./outbox.ts";
+import type { Draft, Failure } from "./outbox.ts";
+import { type Answer, api, failed } from "./server.ts";
 import { shortTime } from "./time.ts";
 
 interface Entry {
@@ -10,15 +11,18 @@ interface Entry {
   title: string;
   preview: string;
   time: string;
+  /** Only for a text that the server may not have, so its search cannot find it. */
+  text?: string;
 }
 
 /** The notes of the server, with the unsent texts of this tab on top. */
-export function entries(notes: NoteSummary[], drafts: Draft[], markdown: Markdown): Entry[] {
+function entries(notes: NoteSummary[], drafts: Draft[], markdown: Markdown): Entry[] {
   const unsent = drafts.map((draft) => ({
     name: draft.id ?? draft.key,
     title: markdown.title(draft.text),
     preview: markdown.preview(draft.text),
     time: draft.state === "sending" ? "Sending…" : "Not sent",
+    text: draft.text,
   }));
   const names = new Set(unsent.map((entry) => entry.name));
   const sent = notes.filter(({ id }) => !names.has(id)).map((note) => ({
@@ -31,6 +35,16 @@ export function entries(notes: NoteSummary[], drafts: Draft[], markdown: Markdow
 }
 
 const plain = (text: string) => text.normalize("NFC").toLowerCase();
+const has = (words: string, text: string) => plain(words).split(/\s+/).every((word) => plain(text).includes(word));
+
+/** After the last key in the search field */
+const SEARCH_PAUSE = 200;
+/** Why only the loaded titles and previews are searched */
+const INSTEAD = "Only titles and previews were searched.";
+const REASONS: Partial<Record<Failure["error"], string>> = {
+  offline: `There is no connection. ${INSTEAD}`,
+  "signed-out": `Your login has ended. ${INSTEAD}`,
+};
 
 export interface ListActions {
   open: (name: string) => void;
@@ -47,21 +61,44 @@ export class NoteList {
   readonly #rows = byId("rows");
   readonly #empty = byId("empty");
   readonly #end = byId("end");
-  #entries: Entry[] | null = null;
+  #notes: NoteSummary[] | null = null;
+  #drafts: Draft[] = [];
   #current: string | null = null;
+  /** The answer to the words in the field. The server has it until the next change of a note. */
+  #found: Answer<Found> | null = null;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  /** Grows with each question, so that a late answer changes nothing. */
+  #asked = 0;
+  /** The answer to the words in the field is not here yet. */
+  #searching = false;
+  /** The user pressed Enter before the answer came. */
+  #openFirst = false;
 
-  constructor(readonly actions: ListActions) {
-    this.#search.addEventListener("input", () => this.#draw());
+  constructor(
+    readonly markdown: Markdown,
+    readonly actions: ListActions,
+  ) {
+    this.#search.maxLength = MAX_WORDS;
+    this.#search.addEventListener("input", () => {
+      this.#openFirst = false;
+      this.#ask(SEARCH_PAUSE);
+    });
     this.#end.addEventListener("click", () => actions.end());
     this.root.addEventListener("keydown", (event) => this.#key(event));
   }
 
   /** `null` means that the notes are not known yet. */
-  showNotes(entries: Entry[] | null, current: string | null): void {
+  showNotes(notes: NoteSummary[] | null, drafts: Draft[], current: string | null): void {
     this.#mode("notes");
-    this.#entries = entries;
+    this.#notes = notes;
+    this.#drafts = drafts;
     this.#current = current;
     this.#draw();
+  }
+
+  /** The notes of the server changed, so the answer to a search may be another one now. */
+  searchAgain(): void {
+    if (this.#words) this.#ask(0);
   }
 
   showDeleted(notes: NoteSummary[] | null): void {
@@ -79,6 +116,48 @@ export class NoteList {
 
   clearSearch(): void {
     this.#search.value = "";
+    this.#ask(0);
+  }
+
+  get #words(): string {
+    return this.#search.value.trim();
+  }
+
+  /** Asks the server for the words in the field. What is on the screen stays until the answer comes. */
+  #ask(pause: number): void {
+    clearTimeout(this.#timer);
+    const mine = ++this.#asked;
+    const words = this.#words;
+    this.#searching = !!words;
+    if (!words) {
+      this.#found = null;
+      return this.#draw();
+    }
+    this.#timer = setTimeout(async () => {
+      const answer = await api.search(words);
+      if (mine !== this.#asked) return;
+      this.#found = answer;
+      this.#searching = false;
+      this.#draw();
+      if (this.#openFirst) this.#rows.querySelector("a")?.click();
+      this.#openFirst = false;
+    }, pause);
+  }
+
+  /** What belongs in the list now, and the words below it. */
+  #result(): [entries: Entry[], text: string] {
+    const { markdown } = this;
+    const all = entries(this.#notes ?? [], this.#drafts, markdown);
+    const words = this.#words;
+    const answer = this.#found;
+    if (!words || !answer) return [all, !this.#notes || all.length ? "" : "No notes yet."];
+    if (failed(answer)) {
+      const found = all.filter(({ title, preview, text }) => has(words, text ?? `${title} ${preview}`));
+      return [found, REASONS[answer.error] ?? `The server had a problem. ${INSTEAD}`];
+    }
+    const found = entries(answer.notes, this.#drafts, markdown).filter(({ text }) => text === undefined || has(words, text));
+    if (answer.more) return [found, `These are the ${SEARCH_LIMIT} newest notes with these words.`];
+    return [found, found.length ? "" : "No note has these words."];
   }
 
   focus(): void {
@@ -92,11 +171,8 @@ export class NoteList {
   }
 
   #draw(): void {
-    const words = plain(this.#search.value).split(/\s+/).filter(Boolean);
-    const found = (this.#entries ?? []).filter((entry) => {
-      const text = plain(`${entry.title} ${entry.preview}`);
-      return words.every((word) => text.includes(word));
-    });
+    if (byId("search").hidden) return;
+    const [found, text] = this.#result();
     this.#replace(
       found.map(({ name, title, preview, time }) => {
         const row = make("a", { className: "row", href: `#${name}` }, make("strong", {}, title), make("time", {}, time), make("span", {}, preview));
@@ -110,7 +186,7 @@ export class NoteList {
         return row;
       }),
     );
-    this.#empty.textContent = !this.#entries || found.length ? "" : words.length ? "No title or preview has these words." : "No notes yet.";
+    if (this.#empty.textContent !== text) this.#empty.textContent = text;
   }
 
   /** Puts new rows in the place of the old ones. The focus stays on its row. */
@@ -126,7 +202,12 @@ export class NoteList {
     const rows = [...this.#rows.querySelectorAll<HTMLElement>("a, button")];
     // Chrome would first empty the field.
     if (inSearch && event.key === "Escape" && !event.isComposing) return this.actions.escape(event);
-    if (inSearch && event.key === "Enter" && !event.isComposing) return rows[0]?.click();
+    if (inSearch && event.key === "Enter" && !event.isComposing) {
+      // The rows still belong to the words from before.
+      if (this.#searching) this.#openFirst = true;
+      else rows[0]?.click();
+      return;
+    }
     // Here these keys move the cursor in the field.
     if (inSearch && (event.key === "Home" || event.key === "End")) return;
     if (event.isComposing) return;

@@ -12,6 +12,8 @@ export class HistoryScreen {
   readonly #restore = byId<HTMLButtonElement>("restore");
   #old: Editor | null = null;
   #id = "";
+  /** The version that the user saw when this screen opened. A restore starts from it, so it never replaces an unseen text. */
+  base = 0;
   #now = "";
   #chosen: OldVersion | null = null;
   /** The text of the chosen version, as soon as it is here */
@@ -29,9 +31,10 @@ export class HistoryScreen {
     });
   }
 
-  async show(id: string, now: string): Promise<void> {
+  async show(id: string, base: number, now: string): Promise<void> {
     this.close();
     this.#id = id;
+    this.base = base;
     this.#now = now;
     this.#old = createEditor({ parent: byId("old"), markdown: this.markdown, text: now, readOnly: true });
     this.#draw([]);

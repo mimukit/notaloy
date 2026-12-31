@@ -347,7 +347,7 @@ test("a deleted note goes away after 30 days with its history, and only its numb
   later(1);
   await runDurableObjectAlarm(notebook());
   expect(await deleted()).toEqual([]);
-  await refused(send("GET", `/api/notes/${id}`), 404, "not-found");
+  await refused(send("GET", `/api/notes/${id}`), 410, "gone");
   await refused(send("GET", `/api/notes/${id}/versions`), 404, "not-found");
   await refused(send("GET", `/api/notes/${id}/versions/${version}`), 404, "not-found");
   await refused(act(`${id}/restore`), 404, "not-found");

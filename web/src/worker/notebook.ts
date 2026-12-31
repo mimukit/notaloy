@@ -1,10 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 import wasm from "../../markdown/markdown.wasm";
-import { type Changes, checkOf, type Note, type NoteList, type NoteSummary, type OldVersion, type Refusal, type Written } from "../shared/api";
+import { type Changes, checkOf, type Found, type News, type Note, type NoteList, type NoteSummary, type OldVersion, PING, PONG, type Refusal, TIME_IS_UP, type Written } from "../shared/api";
 import { Markdown, NO_TITLE } from "../shared/markdown";
 import type { Env } from "./env";
 import { fileNames } from "./names";
 import { migrate } from "./schema";
+import { SearchIndex } from "./search";
 import { zip, type ZipFile } from "./zip";
 
 const MINUTE = 60_000;
@@ -13,6 +14,13 @@ const DAY = 24 * 60 * MINUTE;
 const MONTH = 30 * DAY;
 const KEEP_EVERY = 10 * MINUTE;
 const KEPT_VERSIONS = 50;
+
+/** The Worker says in this header of a request for a WebSocket when the login ends. */
+export const LIVE_UNTIL = "Live-Until";
+/** After this time a page must connect again, and so pass the login check again. */
+const LIVE_LIMIT = 15 * MINUTE;
+/** The page sends only a short ping. */
+const MAX_MESSAGE = 1000;
 
 const SUMMARY = `id, version, title, preview, created_at AS createdAt, updated_at AS updatedAt,
   deleted_at AS deletedAt, conflict_of AS conflictOf`;
@@ -40,15 +48,23 @@ export class Notebook extends DurableObject<Env> {
   /** The number of the last change. */
   #last = 0;
   #alarm: number | null = null;
+  /** When something is 30 days old. It is stored, because finding it reads every remembered answer. */
+  #purge: number | null = null;
+  readonly #index: SearchIndex;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.#index = new SearchIndex(ctx.storage, this.#markdown);
+    // The runtime answers a ping without waking the object.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
     void ctx.blockConcurrencyWhile(async () => {
       migrate(ctx.storage);
       this.#last = this.#rows<{ last: number }>(
         "SELECT coalesce(max(version), 0) AS last FROM (SELECT version FROM notes UNION ALL SELECT version FROM removed_notes)",
       )[0]!.last;
       this.#alarm = await ctx.storage.getAlarm();
+      // Before the second schema change, the alarm had no other purpose.
+      this.#purge = ctx.storage.kv.get<number | null>("purge") ?? this.#alarm;
     });
   }
 
@@ -77,7 +93,14 @@ export class Notebook extends DurableObject<Env> {
   }
 
   read(id: string): Note | Refusal {
-    return this.#rows<Note & Row>(`SELECT ${SUMMARY}, text FROM notes WHERE id = ?`, id)[0] ?? { error: "not-found" };
+    const note = this.#rows<Note & Row>(`SELECT ${SUMMARY}, text FROM notes WHERE id = ?`, id)[0];
+    if (note) return note;
+    // The user deleted it. A note that is not known at all can be lost, and a page that still has it sends it again.
+    return { error: this.#rows("SELECT id FROM removed_notes WHERE id = ?", id).length ? "gone" : "not-found" };
+  }
+
+  search(words: string): Found {
+    return this.#index.find(words);
   }
 
   /** The texts before the present one, the newest first. */
@@ -178,37 +201,82 @@ export class Notebook extends DurableObject<Env> {
     return zip(files());
   }
 
-  /** Removes what is older than 30 days. */
+  /** Closes the WebSockets whose time is up, and removes what is older than 30 days. */
   override async alarm(): Promise<void> {
     this.#alarm = null;
     const now = Date.now();
-    this.#transaction(() => {
-      for (const { id } of this.#rows<{ id: string }>("SELECT id FROM notes WHERE deleted_at <= ?", now - MONTH)) {
-        this.#rows("DELETE FROM note_versions WHERE note_id = ?", id);
-        this.#rows("DELETE FROM notes WHERE id = ?", id);
-        this.#rows("INSERT INTO removed_notes VALUES (?, ?)", id, this.#next(now));
-      }
-      this.#rows("DELETE FROM answers WHERE at <= ?", now - MONTH);
-    });
+    this.#sockets(now);
+    if (this.#purge !== null && this.#purge <= now) {
+      const removed = this.#transaction(() => {
+        const old = this.#rows<{ id: string }>("SELECT id FROM notes WHERE deleted_at <= ?", now - MONTH).map(({ id }) => {
+          const version = this.#next(now);
+          this.#rows("DELETE FROM note_versions WHERE note_id = ?", id);
+          this.#rows("DELETE FROM notes WHERE id = ?", id);
+          this.#rows("INSERT INTO removed_notes VALUES (?, ?)", id, version);
+          return { id, version };
+        });
+        this.#index.forget(old.map(({ id }) => id));
+        this.#rows("DELETE FROM answers WHERE at <= ?", now - MONTH);
+        return old;
+      });
+      for (const note of removed) this.#tell({ type: "changed", ...note, removed: true });
+      this.#setPurge(this.#nextPurge());
+    }
     await this.#setAlarm();
   }
 
-  override async fetch(): Promise<Response> {
+  /** Opens a WebSocket for a page. The Worker has checked its login. */
+  override async fetch(request: Request): Promise<Response> {
     const { 0: client, 1: server } = new WebSocketPair();
     // Not `server.accept()`: this way the object can leave memory while pages stay connected.
     this.ctx.acceptWebSocket(server);
-    server.send(JSON.stringify({ type: "hello" }));
+    // The socket keeps this value also while the object is not in memory.
+    server.serializeAttachment(Math.min(Number(request.headers.get(LIVE_UNTIL)), Date.now() + LIVE_LIMIT));
+    server.send(JSON.stringify({ type: "hello" } satisfies News));
+    await this.#setAlarm();
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  // The page only listens.
-  override webSocketMessage(): void {}
+  /** The page only listens. */
+  override webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): void {
+    if ((typeof message === "string" ? message.length : message.byteLength) > MAX_MESSAGE) socket.close(1009);
+  }
+
+  /** Answers the goodbye of a page, so that both sides forget the connection. */
+  override webSocketClose(socket: WebSocket): void {
+    socket.close();
+  }
+
+  /** The WebSockets that may hear something. It closes those whose time is up. */
+  #sockets(now: number): WebSocket[] {
+    return this.ctx.getWebSockets().filter((socket) => {
+      if ((socket.deserializeAttachment() as number) > now) return true;
+      socket.close(TIME_IS_UP);
+      return false;
+    });
+  }
+
+  /** Tells every open page. They hear it only after the change is stored. */
+  #tell(news: News): void {
+    try {
+      for (const socket of this.#sockets(Date.now())) {
+        try {
+          socket.send(JSON.stringify(news));
+        } catch {
+          // This page is just leaving. It asks for changes when it comes back.
+        }
+      }
+    } catch {
+      // The change is stored, so its sender must hear that it is.
+    }
+  }
 
   /** Runs a write in one transaction and remembers its answer. The same write again only gets that answer. */
   async #once(save: string, asked: (string | number)[], work: (now: number) => Written | Refusal): Promise<Written | Refusal> {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(asked)));
     const hash = btoa(String.fromCharCode(...new Uint8Array(digest)));
     const now = Date.now();
+    const before = this.#last;
     const result = this.#transaction((): Written | Refusal => {
       const first = this.#rows<{ asked: string; answer: string }>("SELECT asked, answer FROM answers WHERE save_id = ?", save)[0];
       if (first) return first.asked === hash ? (JSON.parse(first.answer) as Written) : { error: "save-id-used" };
@@ -216,8 +284,14 @@ export class Notebook extends DurableObject<Env> {
       if (!("error" in answer)) this.#rows("INSERT INTO answers VALUES (?, ?, ?, ?)", save, hash, JSON.stringify(answer), now);
       return answer;
     });
-    // A delete needs an alarm in 30 days, and an answer one day later. Usually an earlier alarm is set already.
-    if (this.#alarm === null || this.#alarm > now + MONTH) await this.#setAlarm();
+    // Not for a repeated write, and not when the text was the same.
+    if (this.#last !== before && !("error" in result)) this.#tell({ type: "changed", id: result.id, version: result.version });
+    // Usually an earlier time is known already.
+    const due = now + ("outcome" in result && result.outcome === "deleted" ? MONTH : MONTH + DAY);
+    if (this.#purge === null || due < this.#purge) {
+      this.#setPurge(due);
+      await this.#setAlarm();
+    }
     return result;
   }
 
@@ -232,16 +306,30 @@ export class Notebook extends DurableObject<Env> {
     }
   }
 
-  /** Sets the alarm for the oldest thing that must go. Answers wait one more day, so that one alarm removes many. */
-  async #setAlarm(): Promise<void> {
+  /** When the oldest thing must go. Answers wait one more day, so that one alarm removes many. */
+  #nextPurge(): number | null {
     const { due } = this.#rows<{ due: number | null }>(
       "SELECT min(due) AS due FROM (SELECT min(deleted_at) + ?1 AS due FROM notes UNION ALL SELECT min(at) + ?1 + ?2 FROM answers)",
       MONTH,
       DAY,
     )[0]!;
-    if (due === null || due === this.#alarm) return;
-    await this.ctx.storage.setAlarm(due);
-    this.#alarm = due;
+    return due;
+  }
+
+  #setPurge(due: number | null): void {
+    this.ctx.storage.kv.put("purge", due);
+    this.#purge = due;
+  }
+
+  /** Sets the alarm for the next thing to do, unless an earlier one is set. That one then sets the next. */
+  async #setAlarm(): Promise<void> {
+    const now = Date.now();
+    // A socket that was just closed can still be in this list.
+    const ends = this.ctx.getWebSockets().map((socket) => socket.deserializeAttachment() as number).filter((end) => end > now);
+    const next = Math.min(this.#purge ?? Infinity, ...ends);
+    if (next >= (this.#alarm ?? Infinity)) return;
+    this.#alarm = next;
+    await this.ctx.storage.setAlarm(next);
   }
 
   #rows<T extends object = Row>(query: string, ...values: (string | number | null)[]): T[] {

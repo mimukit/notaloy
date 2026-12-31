@@ -35,6 +35,13 @@ export const CHANGES = [
      answer TEXT NOT NULL,
      at INTEGER NOT NULL
    ) WITHOUT ROWID;`,
+
+  // The search index has the words of the notes, and no copy of a text. The categories keep the vowel signs of Bangla
+  // inside its words. `searched` says which text of a note is in the index. search.ts fills both before a search.
+  `CREATE VIRTUAL TABLE search USING fts5 (
+     text, content = '', contentless_delete = 1, tokenize = "unicode61 remove_diacritics 2 categories 'L* N* Co Mn Mc'"
+   );
+   CREATE TABLE searched (number INTEGER PRIMARY KEY, note_id TEXT NOT NULL UNIQUE, text_version INTEGER NOT NULL);`,
 ];
 
 /** Applies the changes that this database does not have yet. */

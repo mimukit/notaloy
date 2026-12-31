@@ -2,7 +2,7 @@
 
 A Cloudflare Worker with one Durable Object. It serves a page to one person, who signs in through Cloudflare Access.
 
-**Not finished.** You can write, delete, restore, upload and download notes, and read their history. The search looks only at titles and previews. A page learns of a change from another device only when you come back to it. Tabs of one browser learn of it at once. The [plan](../docs/plans/0003-plan-web-app-durable-object-2026-12-30.md) lists what comes next.
+You can write, search, delete, restore, upload and download notes, and read their history. An open page shows a change from another device at once. The [plan](../docs/plans/0003-plan-web-app-durable-object-2026-12-30.md) lists what comes next.
 
 > [!NOTE]
 > Cloudflare can technically read what is stored in this app. There is no end-to-end encryption.
@@ -46,8 +46,10 @@ The Worker has no development mode without a login. `pnpm run dev` starts a smal
 | `GET /api/notes/ID/versions/VERSION` | | Reads an older text |
 | `POST /api/notes/ID/versions/VERSION/restore` | `save`, `base` | Makes an older text the present one |
 | `GET /api/deleted` | | Lists the deleted notes |
+| `POST /api/search` | `words` | Finds notes, see [Search](#search) |
 | `GET /api/changes/NUMBER` | | Lists what changed after this number. 0 gives everything |
 | `GET /api/download` | | Gives all notes as a zip of `.md` files |
+| `GET /api/live` | | Opens a WebSocket for a page, see [Live updates](#live-updates) |
 
 ### Write
 
@@ -77,12 +79,24 @@ A refusal is `{ "error": CODE, "message": TEXT }`. It never holds a part of a no
 |---|---|
 | 400 | `bad-request`, or `not-unicode` for a text with half of a surrogate pair |
 | 404 | `not-found` |
+| 410 | `gone`: the note was deleted more than 30 days ago |
 | 405 | `wrong-method` |
 | 409 | `changed`, or `save-id-used` when the ID belongs to another write |
 | 413 | `too-large`: a note has at most 1,000,000 bytes of UTF-8 |
 | 500 | `failed`: nothing was done, or the answer was lost. Send the same request again |
 
 The Worker answers 403 and 503 in plain text when the login is missing.
+
+### Search
+
+The words are in the body and not in the address, because an address can reach a log. They have at most 200 UTF-16 units. The answer has at most 50 `notes` with all of the words, the newest text first, and `more` is true when there are others. `preview` is the first line with a found word, without its Markdown marks and cut to about 160 units. When only the title has a word, `preview` is the start of the note. Deleted notes are not found.
+
+- **A word finds every word that begins with it.** This is so for each word and not only for the last one, because Bangla puts its endings at the word: `বাজার` finds `বাজারের`. The middle of a word is not found.
+- **Vowel signs belong to their word.** So `কা` finds `কাজ` and not `কিতাব`.
+- **Forms that look the same are the same.** Both sides are in NFC and without joiners, so both ways to write `ড়`, `ঢ়` and `য়` find each other. Capitals and the accents of Latin letters make no difference. The signs of Bangla do: `চাদ` does not find `চাঁদ`. The stored note does not change.
+- **Nothing that the user types is a command.** `src/worker/search.ts` puts each word in quotes for SQLite.
+
+The page asks 200 milliseconds after the last key and drops a late answer. Text that is not sent yet is searched in the page. Without a connection, the page searches the loaded titles and previews and says so.
 
 ### File names in the zip
 
@@ -100,18 +114,45 @@ A name is the title in small letters, with `-` between the words, such as `ব�
 - **When it tries again:** after 2 seconds, then after twice as long each time, up to 5 minutes. It also tries when the connection returns, when the user comes back to the page and when the page opens. Nothing runs when all text is sent.
 - **Two tabs:** each tab has its own entry and holds a Web Lock for it. Another tab takes an entry over only when that lock is gone, because its tab closed or crashed. After each save, a tab gives the text to the other tabs through a `BroadcastChannel`, and a tab without unsent text goes on from it. One device makes a conflict copy only when two tabs had unsent text of the same note at the same time.
 - **Ended login:** a redirect, 401, 403 or a page of HTML means that the login ended. The text stays, and the page shows a link that signs in again.
-- **A note that is gone** becomes a new note. A text that the server can never take stays in the browser until the user changes it, and the page says why.
+- **A note that the server lost**, for example in an emergency restore, becomes a new note, and the address of the page changes to the new ID. This also happens to a text that was saved before: when the server has no such note or only an older version, the page sends its text again. Beside an older text it becomes a conflict copy. All tabs and devices with the same text use the same `save` ID, so they make one note.
+- **A note that is deleted** stays on the screen with a message. A change of its text brings it back.
+- **A text that cannot be saved:** a text that the server can never take stays in the browser until the user changes it, and the page says why.
 - **A browser that does not keep text:** the page says "kept in this browser" only after the browser confirmed it. A store that fails, or that does not answer in 1 second, counts as not kept. The page says so, also for a note that the user has left, and the browser warns before the page closes.
 - **A new note** has an address that starts with `#new-` until the server gives it an ID. The tab remembers in `sessionStorage` which ID it got, so that Back finds it. This is only a pair of random IDs, and it ends with the tab.
 - **Sign out** works only when no tab has unsent text. So it removes nothing, and no text or title of a note stays in the browser.
 
 Two limits: Safari can delete the data of a site after 7 days of use without a visit to it, also unsent text. And when an answer to a new note is lost, the list can show the note twice until the page has sent its request again.
 
+## Live updates
+
+An open page has a WebSocket. After each write, the server sends the ID and the new version of the note over it, and never a part of the note. The page then reads the note and its list as usual, with the login and with the rules of the section above. So a live change never replaces unsent text, and it waits for the end of a composition. The history screen keeps the version that the user looks at, and a message says that the note changed.
+
+- **Who may listen:** only a person with a login, from the page's own address. A service token is refused. A program asks for `changes` when it needs them.
+- **How long:** a WebSocket ends when the login of its page ends, and after 15 minutes at the latest. The page then connects again and passes the login check again. The end is stored with the WebSocket, so it also holds when the server was not in memory.
+- **After a break:** the page connects again after 1 second, then after twice as long each time, up to 5 minutes. A random part keeps many pages from coming at the same moment. It also connects when the connection returns and when the user comes back. Then it asks for `changes` and compares `check`, so it misses nothing.
+- **A hidden page** closes its WebSocket after 1 minute.
+- **No polling:** once a minute the page sends `ping` to see that the connection still works. Cloudflare's runtime answers it without waking the object. Every other message of a page is ignored, and one above 1000 units ends the WebSocket.
+- **A page that cannot be told** makes no save fail.
+
+**Cost:** open pages cost no running time while nothing happens, because the object [hibernates](https://developers.cloudflare.com/durable-objects/best-practices/websockets/). Cloudflare [counts](https://developers.cloudflare.com/durable-objects/platform/pricing/) one request for each new WebSocket and one for each 20 incoming messages, and nothing for outgoing ones (read on 2026-12-31).
+
 ## Storage
 
 One Durable Object holds everything in SQLite. `src/worker/schema.ts` has the tables and explains their columns. To change the schema, add an entry to `CHANGES` that only adds, and never edit an old one. The object applies the missing entries when it starts.
 
 A usual save writes 2 rows: the note and the answer to the save. The answer costs one more row when it is removed after 30 days. A save that keeps an old text writes 3 rows, and 4 when the history is full. `test/notes.test.ts` counts these rows with `rowsWritten`.
+
+The search index holds words and no second copy of the texts. A save does not touch it. The next search first brings in the notes that changed since the last one, so its answer is always complete, and ten saves between two searches cost one update. After 30 days, the words of a deleted note go away with it.
+
+| Size of the note | Rows of a save | Rows of the first search after it |
+|---|---|---|
+| 500 bytes | 2 | 2 and about 7 in the index |
+| 100 KB | 2 | 2 and about 71 in the index |
+| 1 MB | 2 | 2 and about 350 in the index |
+
+A second search without a change in between writes nothing. The last test of `test/search.test.ts` measures these numbers, each as the mean of 16 saves beside 100 other notes. `rowsWritten` does not count the inner tables of the index, so the test compares their rows before and after. Nearly all words of its long notes differ, so real notes need fewer rows. Cloudflare does not say how it counts the inner rows, so the table counts all of them.
+
+Heavy use is 5,000 to 10,000 saves on a day. 10,000 saves write about 20,000 rows, and removing their answers later costs 10,000 more. When a search follows every second save of a short note, this adds about 45,000 rows. Together this is 75,000, and the free plan allows 100,000 rows on a day. With a 100 KB note, about 900 searches on such a day, each after a new save, would reach the limit. A new WebSocket adds at most a few rows, because it sets an alarm for its end.
 
 ## Set up your own copy
 
@@ -199,7 +240,7 @@ Look at the domain after your first two deployments, because this was read in th
 4. In GitHub, open **Settings**, **Sessions**, and end the session of the phone. Otherwise the phone can sign in again through GitHub.
 5. Sign in again on your other devices. Access can refuse this for up to one minute.
 
-A page that is open on the phone can keep its live connection for a while. It cannot load or save anything after its tokens end.
+A page that is open on the phone can keep its live connection for at most 15 minutes. Over it the page hears only the IDs and versions of changed notes, and no text. It cannot load, search or save anything after its tokens end. The note that is on its screen stays there until the page is closed.
 
 To sign out on the device itself, select **Sign out** in the menu. It opens `https://notes.example.com/cdn-cgi/access/logout`.
 
@@ -207,4 +248,4 @@ To sign out on the device itself, select **Sign out** in the menu. It opens `htt
 
 A program, such as the Mac app later, uses a service token of Access. Create it in **Access controls**, **Service credentials**, **Service Tokens**. Then add a second policy to the application, with the action **Service Auth** and only this token.
 
-The Worker refuses a write or a WebSocket from another site. It compares the `Origin` header with its own address. A browser always sends this header with such requests. A service token without the header is accepted, because a program does not send it and no browser holds the token. A person without the header is refused.
+The Worker refuses a write or a WebSocket from another site. It compares the `Origin` header with its own address. A browser always sends this header with such requests. A service token without the header is accepted, because a program does not send it and no browser holds the token. A person without the header is refused. A service token cannot open a WebSocket at all.

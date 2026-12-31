@@ -32,6 +32,12 @@ const PREVIEW_LENGTH = 160;
 const LINE_LENGTH = 4000;
 const HIDDEN = Flag.MARK | Flag.LEAD | Flag.GAP | Flag.BULLET | Flag.BOX;
 
+function visible(line: string, flags: Uint16Array): string {
+  let plain = "";
+  flags.forEach((flag, i) => (plain += flag & HIDDEN ? "" : line[i]));
+  return plain.trim();
+}
+
 export class Markdown {
   readonly #wasm: Exports;
   /** Two buffers of `#units` units each: the text, and what the function writes. */
@@ -77,14 +83,18 @@ export class Markdown {
       if (!line.trim()) continue;
       const { kind, flags } = this.paragraph(line, inCode);
       if (kind === Kind.FENCE_OPEN || kind === Kind.FENCE_CLOSE) inCode = kind === Kind.FENCE_OPEN;
-      let plain = "";
-      flags.forEach((flag, i) => (plain += flag & HIDDEN ? "" : line[i]));
-      plain = plain.trim();
+      const plain = visible(line, flags);
       if (plain.slice(0, TITLE_LENGTH).trim() === title) title = null;
       else if (plain) preview += (preview && " ") + plain;
     }
     // Not half of an emoji.
     return preview.slice(0, PREVIEW_LENGTH).replace(/[\uD800-\uDBFF]$/, "");
+  }
+
+  /** One line without its marks. */
+  plain(line: string): string {
+    const start = line.slice(0, LINE_LENGTH);
+    return visible(start, this.paragraph(start, false).flags) + line.slice(LINE_LENGTH);
   }
 
   words(text: string): number {

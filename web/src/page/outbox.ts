@@ -25,7 +25,7 @@ export interface Kept {
 }
 
 /** A text of the server. A higher version of a note is always newer. */
-export type Fresh = Pick<Note, "version" | "text">;
+export type Fresh = Pick<Note, "version" | "text"> & Partial<Pick<Note, "deletedAt">>;
 
 export interface Store {
   keys(): Promise<string[]>;
@@ -92,6 +92,8 @@ export class Draft {
   changedAt: number;
   /** Set when the server made a copy, because another device had changed the note. */
   conflictOf: string | null = null;
+  /** The note is deleted on the server, or it is gone for good. A change of the text brings it back. */
+  deleted: "deleted" | "gone" | null = null;
   /** An editor shows this draft. */
   open = false;
   /** An input method composes in the editor, so its text must not change now. */
@@ -106,6 +108,8 @@ export class Draft {
   /** A newer text of the server that came while it could not take the place of the text here. */
   #later: Fresh | null = null;
   #newIdTried = false;
+  /** The ID of a note that the server lost. The text becomes a new note. */
+  #lostId: string | null = null;
   /** A request was on its way before, so its answer can be from long ago. */
   #repeats: boolean;
 
@@ -193,11 +197,32 @@ export class Draft {
     if (this.busy()) return this.#plan();
     this.#later = null;
     if (note.version <= this.base) return;
+    this.deleted = note.deletedAt ? "deleted" : null;
     const same = note.text === this.text;
     this.base = note.version;
     this.text = this.#saved = note.text;
     if (!same) this.#box.replaced(this);
     this.#box.changed(this);
+  }
+
+  /**
+   * What the server has, asked when this draft had the version `base`. A lower version, or no note at all, means that an
+   * emergency restore of the server took this text away. Then it goes out again: beside another text it becomes a copy.
+   */
+  check(found: Note | Failure, base: number): void {
+    if (this.unsent) return;
+    if ("error" in found ? found.error === "not-found" && !this.deleted : found.version < base) {
+      this.#saved = null;
+      // Another tab may be first, and the user may have changed the note there since.
+      this.#repeats = true;
+      // All tabs and devices with this text send the same request, so the server makes one note from it.
+      this.#next = `lost-${this.id}-${base}`;
+      this.#box.changed(this);
+      void this.send();
+    } else if ("error" in found && (found.error === "gone" || found.error === "not-found")) {
+      this.deleted = "gone";
+      this.#box.changed(this);
+    }
   }
 
   /** Sends what is there. In a hurry the request leaves before this function returns. */
@@ -282,7 +307,9 @@ export class Draft {
       this.#trouble = this.#retryAt = null;
       this.#retry = false;
       this.#failures = 0;
-      const before = this.id;
+      const before = this.id ?? this.#lostId;
+      this.#lostId = null;
+      this.deleted = null;
       // What waits is a text of the first note, and this is a copy now.
       if (before !== answer.id) this.#later = null;
       this.id = answer.id;
@@ -307,6 +334,9 @@ export class Draft {
         if (write.id === null) break;
         // The server lost the note, for example in an emergency restore. The text becomes a new one.
         this.#sending = this.#later = null;
+        // The server did not use this ID. See `check`.
+        this.#next = write.save;
+        this.#lostId = this.id;
         this.id = null;
         this.base = 0;
         this.#saved = "";
@@ -371,7 +401,7 @@ interface Parts {
   server: Server;
   /** The text or the state of a draft changed. */
   onChange?: (draft: Draft) => void;
-  /** `before` is the ID that the draft had until now. */
+  /** `before` is the ID that the draft had until now. It also changes without a conflict, when the server lost the note. */
   onWritten?: (draft: Draft, answer: Written, before: string | null) => void;
   /** A newer text of the server took the place of the text of a draft. */
   onReplaced?: (draft: Draft) => void;
@@ -394,11 +424,12 @@ export class Outbox {
   }
 
   /** Starts a draft from a note of the server, or a new note. */
-  open(note: { id: string; version: number; text: string } | null): Draft {
+  open(note: (Fresh & { id: string }) | null): Draft {
     const key = `${note ? "" : NEW}${crypto.randomUUID()}`;
     const text = note?.text ?? "";
     const draft = new Draft(this, { key, id: note?.id ?? null, base: note?.version ?? 0, text }, text, this.#parts.locks.take(`draft:${key}`));
     draft.open = true;
+    if (note?.deletedAt) draft.deleted = "deleted";
     this.drafts.set(key, draft);
     return draft;
   }
@@ -449,18 +480,33 @@ export class Outbox {
     const ask = async () => {
       do {
         mine.again = false;
+        const before = this.#of(id).map((draft) => [draft, draft.base] as const);
         const found = await this.read(id);
         if (!("error" in found)) this.heard(id, found);
+        for (const [draft, base] of before) if (draft.id === id) draft.check(found, base);
       } while (mine.again);
       this.#follows.delete(id);
     };
     return (mine.done = ask());
   }
 
+  /** The server said that a note has a new version. */
+  async news(id: string, version: number): Promise<void> {
+    const behind = () => this.#of(id).some((draft) => draft.base < version);
+    if (!behind()) return;
+    // It can be the save of this tab or of another one, and then its answer has the version too.
+    await this.#parts.locks.during(`note:${id}`, async () => {});
+    if (behind()) await this.follow(id);
+  }
+
+  #of(id: string): Draft[] {
+    return [...this.drafts.values()].filter((draft) => draft.id === id);
+  }
+
   /** The server has this text. The news can come late, twice and in any order. */
   heard(id: string, note: Fresh): void {
     this.#newest.set(id, Math.max(this.#newest.get(id) ?? 0, note.version));
-    for (const draft of this.drafts.values()) if (draft.id === id) draft.follow(note);
+    for (const draft of this.#of(id)) draft.follow(note);
   }
 
   /** This tab wrote a text. The other tabs are the same device, so they go on from it at once. */

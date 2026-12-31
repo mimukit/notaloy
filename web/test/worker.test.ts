@@ -3,8 +3,6 @@ import { expect, test } from "vitest";
 import { DEVICE, PERSON } from "./access";
 import { ask, HOME } from "./ask";
 
-const socket = (headers: Record<string, string> = {}) => ({ headers: { Upgrade: "websocket", ...headers } });
-
 test("without a login every address is refused, also one that does not exist", async () => {
   for (const path of ["/", "/index.html", "/main.js", "/editor.js", "/markdown.wasm", "/api/me", "/api/live", "/nothing"]) {
     const answer = await ask(path);
@@ -33,23 +31,6 @@ test("a write from another site is refused", async () => {
   // These pass the check, and then find nothing.
   expect((await write(PERSON, HOME)).status).toBe(404);
   expect((await write(DEVICE)).status).toBe(404);
-});
-
-test("a WebSocket opens with a login", async () => {
-  const answer = await ask("/api/live", { as: PERSON, ...socket({ Origin: HOME }) });
-  expect(answer.status).toBe(101);
-  const page = answer.webSocket!;
-  const first = new Promise((resolve) => page.addEventListener("message", (event) => resolve(event.data)));
-  page.accept();
-  expect(await first).toBe('{"type":"hello"}');
-  page.close();
-});
-
-test("a WebSocket is refused without a login and from another site", async () => {
-  expect((await ask("/api/live", socket({ Origin: HOME }))).status).toBe(403);
-  expect((await ask("/api/live", { as: PERSON, ...socket({ Origin: "https://evil.example" }) })).status).toBe(403);
-  expect((await ask("/api/live", { as: PERSON, ...socket() })).status).toBe(403);
-  expect((await ask("/api/live", { as: PERSON })).status).toBe(426);
 });
 
 test("every answer has the security headers", async () => {
