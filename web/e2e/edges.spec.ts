@@ -1,5 +1,6 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { choose, deafen, Device, editor, newTitle, openAt, state } from "./app.ts";
+import type { NoteList } from "../src/shared/api.ts";
 import { compose } from "./note.ts";
 
 const test = base.extend<{ device: Device }>({
@@ -182,6 +183,83 @@ test("the result of an upload stays on the page", async ({ page, context }) => {
   await expect(notice(page)).toHaveText(result);
   await page.evaluate(() => fetch("/api/notes").catch(() => {}));
   await expect(notice(page)).toHaveText(result);
+});
+
+test("many files do not load the list once for each file", async ({ page }) => {
+  await deafen(page);
+  await page.goto("/");
+  await editor(page).or(page.getByPlaceholder("Search notes")).first().waitFor();
+  await page.evaluate(() => {
+    if (!document.querySelector<HTMLElement>("#finder")!.offsetParent) document.querySelector<HTMLElement>("#all")!.click();
+  });
+  await expect(page.getByPlaceholder("Search notes")).toBeVisible();
+  let lists = 0;
+  await page.route("**/api/notes", async (route) => {
+    if (route.request().method() === "GET") lists++;
+    await route.continue();
+  });
+  const title = newTitle("File");
+  await page.locator("#files").setInputFiles(Array.from({ length: 20 }, (_, i) => ({ name: `${i}.md`, mimeType: "text/markdown", buffer: Buffer.from(`# ${title} ${i}`) })));
+  await expect(notice(page)).toHaveText("20 notes uploaded.");
+  await expect(page.locator("#rows a").filter({ hasText: title })).toHaveCount(20);
+  await page.clock.runFor(1100);
+  expect(lists).toBeLessThanOrEqual(4);
+});
+
+test("a long file name does not make the page wider", async ({ page, context }) => {
+  await refuseStore(page);
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/#new");
+  await editor(page).waitFor();
+  const name = "x".repeat(200);
+  await context.setOffline(true);
+  await page.locator("#files").setInputFiles([
+    { name: `${name}.md`, mimeType: "text/markdown", buffer: Buffer.from([0xe9]) },
+    { name: "a.md", mimeType: "text/markdown", buffer: Buffer.from(`# ${name}`) },
+  ]);
+  await expect(notice(page)).toContainText(name);
+  await expect(page.locator("#danger")).toContainText("xxx");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+});
+
+test("on a phone the link to sign in again is never cut off", async ({ page, device }) => {
+  await refuseStore(page);
+  await page.setViewportSize({ width: 320, height: 640 });
+  const { id } = await device.create(`# ${newTitle()}\n`);
+  await openAt(page, id);
+  await page.evaluate(() => fetch("/cdn-cgi/access/logout", { redirect: "manual" }));
+  await page.keyboard.type("only here");
+  await page.clock.runFor(3100);
+  await expect(state(page)).toHaveText("Not sent, and not kept in this browser. Leave the page open. Sign in again");
+  const cut = await state(page).evaluate((line) => {
+    const [box, link] = [line, line.querySelector("a")!].map((element) => element.getBoundingClientRect());
+    return link!.right > box!.right || link!.bottom > box!.bottom;
+  });
+  expect(cut).toBe(false);
+});
+
+test("after a delete, no note opens that another device has deleted", async ({ page, device }) => {
+  test.skip(test.info().project.name === "phone");
+  await deafen(page);
+  const mine = await device.create(`# ${newTitle("Mine")}`);
+  const next = await device.create(`# ${newTitle("Next")}`);
+  // Without the notes of the other tests, `next` is the first one.
+  await page.route("**/api/notes", async (route) => {
+    const response = await route.fetch();
+    const list = (await response.json()) as NoteList;
+    await route.fulfill({ response, json: { ...list, notes: list.notes.filter(({ id }) => id === mine.id || id === next.id) } });
+  });
+  await openAt(page, mine.id);
+  await page.getByRole("button", { name: "All notes" }).click();
+  await expect(page.locator(`#rows a[href="#${next.id}"]`)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await device.remove(next);
+  const opened: string[] = [];
+  page.on("request", (request) => opened.push(request.url()));
+  await choose(page, "Delete note");
+  await expect(notice(page)).toHaveText("Deleted. It can be restored for 30 days. Undo");
+  await expect(page).toHaveURL(/#new-/);
+  expect(opened.filter((url) => url.endsWith(next.id))).toEqual([]);
 });
 
 test("the page never says that a text is kept when it is not", async ({ page, device, context }) => {

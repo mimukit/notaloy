@@ -78,6 +78,7 @@ export class LoginsScreen {
     this.#showToken(answer.token);
     this.#token.select();
     this.#say("Copy the token now. It is not shown again.");
+    this.#token.scrollIntoView({ block: "center" });
   }
 
   async #copy(): Promise<void> {

@@ -25,6 +25,8 @@ The free plan of Cloudflare is enough. First choose a login. The app refuses eve
 | You sign in with | One password | GitHub, with its passkey |
 | Good for | A quick start | The strongest login |
 
+A good password is a long phrase of several random words, at least four, picked by a password manager and not by you. Do not use a sentence from a book or a song. The app refuses fewer than 15 characters, but it cannot see whether a password is easy to guess.
+
 When a setting of Access exists, only Access decides, and the password opens nothing. This is so even when the settings of Access are not complete: then the app refuses every request.
 
 ### With the deploy button and a password
@@ -36,7 +38,7 @@ You need a GitHub or GitLab account too, because Cloudflare puts a copy of the c
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mimukit/notaloy/tree/main/web)
 
-1. Make a password with at least 15 characters, for example in a password manager. Four or more random words are good too.
+1. Make a password with at least 15 characters, best in a password manager. A long phrase of random words is good.
 2. Select the button, and sign in to Cloudflare.
 3. Enter the password as `APP_PASSWORD`. Keep the other values, and make the new repository private if you like.
 4. Start the deployment, and wait until it is done. The app has no address yet.
@@ -165,6 +167,7 @@ Read on 2026-12-31 in Cloudflare's pages about [Workers](https://developers.clou
 |---|---|
 | 100,000 requests to Workers on a day | Each save, search and file of the page is one |
 | 100,000 requests to Durable Objects on a day | Each save or search is one, and with the password login each request has one more |
+| 5 million read rows on a day | Opening the list reads about 2 rows for each note. With 1,000 notes, that is about 2,500 times |
 | 100,000 written rows on a day | A usual save writes 2. [Storage](#storage) has a calculation for heavy use |
 | 1 GB for one object | Notes with their history |
 
@@ -177,7 +180,8 @@ After a limit, the app answers with an error until midnight UTC. Unsent text sta
 1. Sign in on another device.
 2. Open the menu, and select **Sign-ins and tokens**.
 3. Select **End** beside the phone. If you do not know which one it is, select **Sign out everywhere**.
-4. If the phone knows the password, for example in its password manager, [change the password](#change-the-password).
+4. Look at the list of tokens, and select **Revoke** beside each one that you do not know. **Sign out everywhere** does not end tokens, and whoever had the phone could make one that works without an end. If you are not sure, [change the password](#change-the-password). This ends all tokens and all sessions.
+5. If the phone knows the password, for example in its password manager, [change the password](#change-the-password).
 
 ### With Cloudflare Access
 
@@ -275,7 +279,8 @@ The Worker has no development mode without a login. `pnpm run dev` starts a smal
 - **Session:** 256 random bits in the cookie `__Host-session`, for 30 days from the sign-in. The server stores only an HMAC with the password as its key. So a new password makes every old cookie and token useless, also one that an emergency restore brings back.
 - **`SameSite=Lax`:** a link from another program opens the app. No `GET` request changes anything, and each write needs the right `Origin`, also the sign-in and the sign-out.
 - **Wrong passwords:** one address has 5, and then one more every 3 minutes. A network of IPv6 (`/64`) counts as one address, and so do all requests without an address. All addresses together have 100, and then one more every 10 seconds. That is at most 8,740 guesses on the first day.
-- **While the limit is reached**, the right password is refused too. Who is signed in notices nothing. An attacker with many addresses can keep the common limit full and so stop new sign-ins, but only while the attack goes on: 10 seconds later the next one works. In that case, use a browser that is still signed in, or set up Access.
+- **While the limit is reached**, the right password is refused too. Who is signed in notices nothing. An attacker with many addresses can keep the common limit full and so stop new sign-ins. One computer with a large IPv6 network is enough for that, because such a network has many `/64` parts. New sign-ins stop only while the attack goes on: 10 seconds later the next one works. In that case, use a browser that is still signed in, or set up Access.
+- **A request that arrives slowly:** the Worker checks the login when the headers arrive, and the body can come much later. So the object checks it again in the moment of each write, search, token, end of a login and emergency restore. A session or token that you ended in between does nothing more. With Access, the object checks that the time of the login is not over.
 - **Stored addresses:** only of wrong passwords, for about an hour. No log has a password, a cookie, a token or an address.
 - **Cost:** each request of the app or a file asks the object one more time, reads 1 row, and writes 1 row at most once an hour for "used". A cookie of a wrong form does not reach the object. A wrong password writes 2 rows.
 
@@ -347,6 +352,7 @@ A refusal is `{ "error": CODE, "message": TEXT }`. It never holds a part of a no
 | 410 | `gone`: the note was deleted more than 30 days ago |
 | 405 | `wrong-method` |
 | 409 | `changed`, or `save-id-used` when the ID belongs to another write |
+| 403 | `signed-out`: the login ended before the body of the request arrived. Nothing was done |
 | 413 | `too-large`: a note has at most 1,000,000 bytes of UTF-8 |
 | 500 | `failed`: nothing was done, or the answer was lost. Send the same request again |
 
@@ -380,7 +386,7 @@ A name is the title in small letters, with `-` between the words, such as `à¦¬à¦
 - **What counts as saved:** only an answer with the ID of the note, a version and an outcome. Every other answer counts as a failure.
 - **When it tries again:** after 2 seconds, then after twice as long each time, up to 5 minutes. It also tries when the connection returns, when the user comes back to the page and when the page opens. Nothing runs when all text is sent.
 - **Two tabs:** each tab has its own entry and holds a Web Lock for it. Another tab takes an entry over only when that lock is gone, because its tab closed or crashed. After each save, a tab gives the text to the other tabs through a `BroadcastChannel`, and a tab without unsent text goes on from it. One device makes a conflict copy only when two tabs had unsent text of the same note at the same time.
-- **Ended login:** a redirect, 401, 403 or a page of HTML means that the login ended. The text stays, and the page shows a link that signs in again.
+- **Ended login:** a redirect, 401, 403 or a page of HTML means that the login ended. The text stays, and the page shows a link that signs in again. The message goes away when a request works again, for example after a sign-in in another tab.
 - **A note that the server lost**, for example in an emergency restore, becomes a new note, and the address of the page changes to the new ID. This also happens to a text that was saved before: when the server has no such note or only an older version, the page sends its text again. Beside an older text it becomes a conflict copy. All tabs and devices with the same text use the same `save` ID, so they make one note.
 - **A note that is deleted** stays on the screen with a message. A change of its text brings it back.
 - **A text that cannot be saved:** a text that the server can never take stays in the browser until the user changes it, and the page says why.

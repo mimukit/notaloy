@@ -97,6 +97,7 @@ test("sign out ends this session, and sign out everywhere ends the others", asyn
   await choose(mac, "Sign-ins and tokens");
   await expect(row(mac, "This browser")).toHaveCount(1);
   await expect(row(mac, "Chrome on Android")).toHaveCount(1);
+  await expect(mac.getByRole("button", { name: "Sign out everywhere" })).toHaveAccessibleDescription("Tokens are not ended. After a lost phone, revoke each token that you do not know.");
   await mac.getByRole("button", { name: "Sign out everywhere" }).click();
   await expect(field(mac)).toBeVisible();
   await expect(notice(phone)).toHaveText("Your login has ended. Sign in again");
@@ -111,8 +112,12 @@ for (const [name, viewport] of [["desktop", { width: 1280, height: 720 }], ["pho
     await signIn(page);
     await choose(page, "Sign-ins and tokens");
     await expect(page.locator("#tokens")).toHaveText("No tokens yet.");
+    // As with a long list: the token is shown only once, so it must not be below the visible part.
+    await page.setViewportSize({ ...viewport, height: 380 });
     await page.getByLabel("Name of the token").fill("Mac app");
     await page.keyboard.press("Enter");
+    await expect(page.getByLabel("New token")).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize(viewport);
     await expect(page.locator("#logins-status")).toHaveText("Copy the token now. It is not shown again.");
     const token = await page.getByLabel("New token").inputValue();
     await expect(row(page, "Mac app")).toContainText("not used since");

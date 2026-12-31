@@ -26,8 +26,8 @@ export class NoteScreen {
 
   constructor(
     readonly markdown: Markdown,
-    /** Whether the other note of a conflict can be opened. */
-    readonly exists: (id: string) => boolean,
+    /** Whether the first note of a conflict can be opened, as far as the page knows. */
+    readonly hasFirst: (first: string, copy: string) => boolean,
     readonly restore: (id: string) => void,
   ) {
     // The space below the text belongs to the note.
@@ -88,7 +88,7 @@ export class NoteScreen {
 
   /** What happened to the whole note. The same words again would make a screen reader say them again. */
   #showLine({ id, deleted, conflictOf }: Draft): void {
-    const conflict = conflictOf !== null && this.exists(conflictOf) ? conflictOf : null;
+    const conflict = conflictOf !== null && this.hasFirst(conflictOf, id!) ? conflictOf : null;
     const shown = [id, deleted, conflict].join();
     if (shown === this.#lineShown) return;
     this.#lineShown = shown;

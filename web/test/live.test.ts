@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type News, PING, PONG, TIME_IS_UP, type Written } from "../src/shared/api";
 import { DEVICE, PERSON, token } from "./access";
-import { ask, HOME } from "./ask";
+import { ask, HOME, WHO } from "./ask";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -20,7 +20,7 @@ afterEach(async () => {
 
 let count = 0;
 const newId = () => `save-${String(++count).padStart(12, "0")}`;
-const create = (text: string, save = newId()) => notebook().create(save, text) as Promise<Written>;
+const create = (text: string, save = newId()) => notebook().create(WHO, save, text) as Promise<Written>;
 /** Tries again until it works. Not `vi.waitFor`, which moves the false clock. */
 async function until(check: () => void): Promise<void> {
   for (let tries = 0; tries < 200; tries++) {
@@ -64,11 +64,11 @@ test("a WebSocket is only for the page, with a login and from its own site", asy
 test("every page hears of each change once, with its ID and version and no text", async () => {
   const pages = [await listen(), await listen()];
   const one = await create("secret words");
-  const two = (await notebook().save(one.id, newId(), one.version, "two")) as Written;
-  const copy = (await notebook().save(one.id, newId(), one.version, "of another device")) as Written;
-  const gone = (await notebook().remove(one.id, newId(), two.version)) as Written;
-  const back = (await notebook().restore(one.id, newId())) as Written;
-  const old = (await notebook().restoreVersion(one.id, one.version, newId(), back.version)) as Written;
+  const two = (await notebook().save(WHO, one.id, newId(), one.version, "two")) as Written;
+  const copy = (await notebook().save(WHO, one.id, newId(), one.version, "of another device")) as Written;
+  const gone = (await notebook().remove(WHO, one.id, newId(), two.version)) as Written;
+  const back = (await notebook().restore(WHO, one.id, newId())) as Written;
+  const old = (await notebook().restoreVersion(WHO, one.id, one.version, newId(), back.version)) as Written;
   const all = [one, two, copy, gone, back, old].map(({ id, version }): News => ({ type: "changed", id, version }));
   for (const page of pages) await hears(page, all);
 });
@@ -78,8 +78,8 @@ test("a repeated save, the same text and a refusal are no news", async () => {
   const save = newId();
   const { id, version } = await create("one", save);
   await create("one", save);
-  await notebook().save(id, newId(), version, "one");
-  await notebook().remove(id, newId(), 1);
+  await notebook().save(WHO, id, newId(), version, "one");
+  await notebook().remove(WHO, id, newId(), 1);
   const next = await create("two");
   await hears(page, [
     { type: "changed", id, version },
@@ -89,7 +89,7 @@ test("a repeated save, the same text and a refusal are no news", async () => {
 
 test("a note that goes away after 30 days is news", async () => {
   const { id, version } = await create("one");
-  await notebook().remove(id, newId(), version);
+  await notebook().remove(WHO, id, newId(), version);
   later(30 * DAY);
   const page = await listen();
   await runDurableObjectAlarm(notebook());

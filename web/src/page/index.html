@@ -74,7 +74,8 @@
     <dialog id="logins" aria-labelledby="logins-title">
       <h2 id="logins-title">Signed in</h2>
       <ul id="sessions"></ul>
-      <button id="everywhere" class="link">Sign out everywhere</button>
+      <button id="everywhere" class="link" aria-describedby="tokens-stay">Sign out everywhere</button>
+      <p id="tokens-stay">Tokens are not ended. After a lost phone, revoke each token that you do not know.</p>
       <h2>Tokens for programs</h2>
       <ul id="tokens"></ul>
       <form id="new-token">

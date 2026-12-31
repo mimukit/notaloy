@@ -123,6 +123,7 @@ export type Problem =
   | "not-unicode"
   | "persons-only"
   | "save-id-used"
+  | "signed-out"
   | "too-large"
   | "too-old"
   | "wrong-method";

@@ -117,6 +117,8 @@ header[data-right="0"] h1 {
   max-width: calc(var(--text-width) + 2 * var(--margin));
   margin: 0 auto;
   padding: 0 var(--margin);
+  /* A file can have a long name without a space. */
+  overflow-wrap: anywhere;
 }
 
 #notice:not(:empty),
@@ -134,7 +136,7 @@ header[data-right="0"] h1 {
   text-decoration: underline;
 }
 
-/* This line is always there, so that the text of the note never moves. */
+/* This line is always there, so that the text of the note does not move. */
 #state {
   position: sticky;
   top: var(--header);
@@ -150,8 +152,12 @@ header[data-right="0"] h1 {
   background: var(--back);
 }
 
+/* A problem must be readable to its end, with its link, also when it needs two lines on a phone. */
 #state[data-bad] {
+  height: auto;
+  min-height: 23px;
   color: var(--text);
+  white-space: normal;
 }
 
 /* Only for a screen reader */
@@ -493,8 +499,16 @@ header[data-right="0"] h1 {
   opacity: 1;
 }
 
-#logins-status {
+#logins-status,
+#tokens-stay {
   margin: 0;
+}
+
+#tokens-stay {
+  margin-bottom: 16px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dim);
 }
 
 #visitor {

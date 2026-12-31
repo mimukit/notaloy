@@ -2,6 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { expect, test } from "vitest";
 import { CHANGES, migrate } from "../src/worker/schema";
+import { WHO } from "./ask";
 
 const inObject = <T>(name: string, run: (storage: DurableObjectStorage) => T) =>
   runInDurableObject(env.NOTEBOOK.getByName(name), (_, state) => run(state.storage));
@@ -13,7 +14,7 @@ test("a new object has every change", async () => {
 
 test("only the missing changes are applied, and the notes stay", async () => {
   const next = [...CHANGES, "ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0", "CREATE TABLE extra (a)"];
-  await env.NOTEBOOK.getByName("old").create("create-0000000001", "kept");
+  await env.NOTEBOOK.getByName("old").create(WHO, "create-0000000001", "kept");
   await inObject("old", (storage) => {
     migrate(storage, next.slice(0, -1));
     expect(storage.sql.exec("SELECT text, pinned FROM notes").one()).toEqual({ text: "kept", pinned: 0 });

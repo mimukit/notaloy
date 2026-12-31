@@ -1,5 +1,5 @@
 import { test as base, expect } from "@playwright/test";
-import { deafen, Device, editor, newTitle, openAt, state } from "./app.ts";
+import { choose, deafen, Device, editor, newTitle, openAt, state } from "./app.ts";
 
 const test = base.extend<{ device: Device }>({
   device: async ({ request, baseURL }, use) => use(new Device(request, baseURL!)),
@@ -183,6 +183,25 @@ test("a conflict leaves the user in the copy, with a link to the other version",
   await expect(page.locator("#conflict")).toContainText("You are typing in a copy.");
 });
 
+test("a conflict has its message also for a note that is not in the loaded list", async ({ page, device }) => {
+  await deafen(page);
+  const title = newTitle();
+  await device.create(`# ${newTitle("Older")}`);
+  // The home address loads the list, and the new note is not in it.
+  await page.goto("/");
+  await page.getByRole("button", { name: "New note" }).click();
+  await editor(page).focus();
+  await page.keyboard.type(`# ${title}\nstart`);
+  await page.clock.runFor(2100);
+  await expect(state(page)).toHaveText("Saved");
+  const [note] = await device.find(title);
+  await device.save(note!, `# ${title}\nfrom the phone`);
+  await page.keyboard.type(" mine");
+  await page.clock.runFor(2100);
+  await expect(page.locator("#conflict")).toHaveText("This note also changed on another device. You are typing in a copy. Open the other version");
+  expect(await device.find(title)).toHaveLength(2);
+});
+
 test("after an ended login the text stays, and a new login sends it", async ({ page, device }) => {
   const { id } = await device.create(`# ${newTitle()}\n`);
   await openAt(page, id);
@@ -194,6 +213,26 @@ test("after an ended login the text stays, and a new login sends it", async ({ p
   await page.getByRole("link", { name: "Sign in again" }).click();
   await page.getByRole("link", { name: "Sign in as you@example.com" }).click();
   await expect.poll(() => device.text(id)).toMatch(/\nwritten too late$/);
+});
+
+test("the message about an ended login goes away when another tab has signed in", async ({ page, device, context }) => {
+  const { id } = await device.create(`# ${newTitle()}\n`);
+  await openAt(page, id);
+  await page.evaluate(() => fetch("/cdn-cgi/access/logout", { redirect: "manual" }));
+  await choose(page, "Download all notes");
+  await expect(page.locator("#notice")).toHaveText("Your login has ended. Sign in again");
+  const other = await context.newPage();
+  await other.goto("/");
+  await other.getByRole("link", { name: "Sign in as you@example.com" }).click();
+  await expect(other.getByRole("button", { name: "Menu" })).toBeVisible();
+  // The menu took the focus.
+  await editor(page).focus();
+  await page.keyboard.type("more");
+  await expect(state(page)).toHaveText("Sending…");
+  await page.clock.runFor(2100);
+  await expect(state(page)).toHaveText("Saved");
+  expect(await device.text(id)).toContain("more");
+  await expect(page.locator("#notice")).toBeEmpty();
 });
 
 test("a browser that cannot keep text says so and warns before the page closes", async ({ page, device, context }) => {

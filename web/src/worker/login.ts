@@ -10,6 +10,8 @@ export interface Visitor {
   until: number;
   /** The ID of a person's session, only with the built-in login. */
   session?: string;
+  /** What the server stores of the cookie or token, only with the built-in login. */
+  hash?: string;
 }
 
 /** Says who sent a request, or null when it has no valid login. */

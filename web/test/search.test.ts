@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type Found, MAX_WORDS, type Written } from "../src/shared/api";
 import { CHANGES, migrate } from "../src/worker/schema";
 import { DEVICE } from "./access";
-import { ask } from "./ask";
+import { ask, WHO } from "./ask";
 
 const DAY = 24 * 60 * 60_000;
 const notebook = () => env.NOTEBOOK.getByName("notebook");
@@ -20,10 +20,10 @@ let count = 0;
 const newId = () => `save-${String(++count).padStart(12, "0")}`;
 async function create(text: string): Promise<Written> {
   later(1000);
-  return (await notebook().create(newId(), text)) as Written;
+  return (await notebook().create(WHO, newId(), text)) as Written;
 }
-const save = async ({ id, version }: Written, text: string) => (await notebook().save(id, newId(), version, text)) as Written;
-const search = async (words: string): Promise<Found> => notebook().search(words);
+const save = async ({ id, version }: Written, text: string) => (await notebook().save(WHO, id, newId(), version, text)) as Written;
+const search = async (words: string) => (await notebook().search(WHO, words)) as Found;
 const titles = async (words: string) => (await search(words)).notes.map(({ title }) => title);
 const snippet = async (words: string) => (await search(words)).notes[0]?.preview;
 
@@ -141,16 +141,16 @@ test("the index follows every kind of change", async () => {
   const copy = await save(note, "three");
   expect([copy.outcome, await titles("two"), await titles("three")]).toEqual(["conflict", ["two"], ["three"]]);
   // A delete, and a change of a deleted note
-  await notebook().remove(note.id, newId(), two.version);
+  await notebook().remove(WHO, note.id, newId(), two.version);
   expect(await titles("two")).toEqual([]);
-  const back = (await notebook().restore(note.id, newId())) as Written;
+  const back = (await notebook().restore(WHO, note.id, newId())) as Written;
   expect(await titles("two")).toEqual(["two"]);
-  const gone = (await notebook().remove(note.id, newId(), back.version)) as Written;
+  const gone = (await notebook().remove(WHO, note.id, newId(), back.version)) as Written;
   await save(gone, "four");
   expect([await titles("two"), await titles("four")]).toEqual([[], ["four"]]);
   // An old version
   const now = (await notebook().read(note.id)) as unknown as Written;
-  await notebook().restoreVersion(note.id, note.version, newId(), now.version);
+  await notebook().restoreVersion(WHO, note.id, note.version, newId(), now.version);
   expect([await titles("four"), await titles("one")]).toEqual([[], ["one"]]);
 });
 
@@ -164,7 +164,7 @@ test("after 30 days nothing of a deleted note stays in the index, and its ID can
   await create("stays");
   const note = await create("private words");
   await search("private");
-  await notebook().remove(note.id, newId(), note.version);
+  await notebook().remove(WHO, note.id, newId(), note.version);
   expect(await indexed()).toContain("private");
   expect(await stored()).toContain("private");
   later(30 * DAY);
@@ -189,8 +189,8 @@ test("random changes and searches never get out of step", async () => {
     const what = random(8);
     if (!note || what === 0) notes.push(await create(words()));
     else if (what < 4) await save(random(4) ? note : { ...note, version: 1 }, words());
-    else if (what === 4) await notebook().remove(note.id, newId(), Date.now());
-    else if (what === 5) await notebook().restore(note.id, newId());
+    else if (what === 4) await notebook().remove(WHO, note.id, newId(), Date.now());
+    else if (what === 5) await notebook().restore(WHO, note.id, newId());
     else if (what === 6 && !random(10)) {
       later(30 * DAY);
       await runDurableObjectAlarm(notebook());
@@ -214,8 +214,8 @@ test("notes from before the index are found", async () => {
       storage.sql.exec("INSERT INTO notes VALUES (?, ?, ?, ?, '', 1, ?, NULL, NULL, ?)", `note-${i}`, i + 1, i + 1, `old ${i}`, i, `old ${i}`);
     expect(CHANGES.length).toBeGreaterThan(1);
     migrate(storage);
-    expect(object.search("old").notes[0]!.title).toBe("old 229");
-    expect(object.search("7").notes.map(({ title }) => title)).toContain("old 7");
+    expect((object.search(WHO, "old") as Found).notes[0]!.title).toBe("old 229");
+    expect((object.search(WHO, "7") as Found).notes.map(({ title }) => title)).toContain("old 7");
     expect(storage.sql.exec("SELECT count(*) AS n FROM searched").one().n).toBe(230);
   });
 });
@@ -248,20 +248,20 @@ test.each([
     };
     let seed = 1;
     const text = Array.from({ length: size / 10 }, () => `w${String((seed = (seed * 48271) % 2147483647) % 20_000).padStart(8, "0")}`).join(" ");
-    for (let i = 0; i < 100; i++) await object.create(newId(), text.slice(i * 100, i * 100 + 500));
-    let note = (await object.create(newId(), text)) as Written;
-    object.search("start");
+    for (let i = 0; i < 100; i++) await object.create(WHO, newId(), text.slice(i * 100, i * 100 + 500));
+    let note = (await object.create(WHO, newId(), text)) as Written;
+    object.search(WHO, "start");
     let sum = 0;
     const saves = 16;
     for (let i = 0; i < saves; i++) {
       const before = inside(sql);
-      const written = await rows(async () => (note = (await object.save(note.id, newId(), note.version, `${text} ${i}`)) as Written));
+      const written = await rows(async () => (note = (await object.save(WHO, note.id, newId(), note.version, `${text} ${i}`)) as Written));
       expect(written).toBe(i ? 2 : 3);
       expect(inside(sql)).toEqual(before);
-      expect(await rows(() => object.search("start"))).toBe(2);
+      expect(await rows(() => object.search(WHO, "start"))).toBe(2);
       const after = inside(sql);
       sum += [...after].filter(([key, value]) => before.get(key) !== value).length + [...before.keys()].filter((key) => !after.has(key)).length;
-      expect(await rows(() => object.search("start"))).toBe(0);
+      expect(await rows(() => object.search(WHO, "start"))).toBe(0);
     }
     expect(sum / saves).toBeGreaterThan(4);
     expect(sum / saves).toBeLessThan(limit);

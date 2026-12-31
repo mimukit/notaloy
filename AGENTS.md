@@ -79,6 +79,7 @@ The app must stay at or below 15 MB physical footprint after 5 minutes hidden, w
 - `web/` uses nothing outside `web/` when it is built or runs.
 - The Worker sees every request before a file is served, and refuses it without a valid login. Never add a way around the login, also not for development.
 - One value of Access chooses Access, and then the password opens nothing. Half of the settings refuses every request. Keep it so in `loginFor`.
+- The body of a request can arrive after its login has ended. Each method of `Notebook` that writes, or that belongs to a request with a body, takes the visitor and calls `#mayGoOn` right before the action, with no `await` in between.
 - Store only hashes of cookies and tokens, made with `hashOf`. The password is their key, so a new password ends them all.
 - `Logins.check` looks at the limit and counts a wrong password without waiting in between. Keep it synchronous, or many passwords at the same time pass the limit.
 - A new API address that only a person may use needs `"person"` or `"session"` in its `route()`.

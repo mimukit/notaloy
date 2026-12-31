@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type Changes, checkOf, MAX_NOTE, type Note, type NoteList, type OldVersion, type Written } from "../src/shared/api";
 import { DEVICE } from "./access";
-import { ask } from "./ask";
+import { ask, WHO } from "./ask";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -516,7 +516,7 @@ test("a usual save writes 2 rows, one that keeps a version 3, and 4 when the his
   const save = (text: string) =>
     runInDurableObject(notebook(), async (object, { storage }) => {
       const exec = vi.spyOn(storage.sql, "exec");
-      ({ version } = (await object.save(id, newId(), version, text)) as Written);
+      ({ version } = (await object.save(WHO, id, newId(), version, text)) as Written);
       const rows = exec.mock.results.reduce((sum, { value }) => sum + (value as SqlStorageCursor<never>).rowsWritten, 0);
       exec.mockRestore();
       return rows;

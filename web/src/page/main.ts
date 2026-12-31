@@ -9,7 +9,7 @@ import { Live } from "./live.ts";
 import { LoginsScreen } from "./logins.ts";
 import { NoteScreen } from "./note.ts";
 import { type Draft, type Failure, isNew, Outbox, within } from "./outbox.ts";
-import { api, failed, SIGN_IN, SIGN_OUT, unclear } from "./server.ts";
+import { api, failed, SIGN_IN, SIGN_OUT, unclear, whenGood } from "./server.ts";
 import { became, openStore, tabLocks } from "./store.ts";
 
 type Screen = "note" | "history" | "list" | "deleted";
@@ -55,7 +55,7 @@ const outbox: Outbox = new Outbox({
     if (draft === note.draft && id !== before && (name === draft.key || name === before)) {
       history.replaceState(history.state, "", `#${id}${screen === "history" ? "/history" : ""}`);
     }
-    if (listShown()) void loadList();
+    refreshList();
   },
   onReplaced(draft) {
     if (draft !== note.draft) return;
@@ -65,7 +65,9 @@ const outbox: Outbox = new Outbox({
   tell: (id, { version, text }) => otherTabs.postMessage({ id, version, text }),
 });
 otherTabs.addEventListener("message", ({ data }) => outbox.heard(data.id, data));
-const note = new NoteScreen(markdown, (id) => !notes || notes.some((other) => other.id === id), (id) => void restore(id));
+/** The loaded list can be old. It can only say that the first note of a conflict is gone when it has the copy, which is newer. */
+const hasFirst = (first: string, copy: string) => !notes?.some(({ id }) => id === copy) || notes.some(({ id }) => id === first);
+const note = new NoteScreen(markdown, hasFirst, (id) => void restore(id));
 const list = new NoteList(markdown, {
   open: openRow,
   restore: (id) => void restore(id),
@@ -100,7 +102,11 @@ const old = new HistoryScreen(markdown, { restore: ({ version }, text) => void r
 
 // Messages
 
+/** When the message about the ended login came, while it is on the screen. */
+let endedAt: number | null = null;
+
 function say(message: Message | null): void {
+  endedAt = null;
   const [text = "", action] = message ?? [];
   const children: (Node | string)[] = [text];
   if (action) {
@@ -120,9 +126,18 @@ const REASONS: Partial<Record<Failure["error"], string>> = {
 };
 
 function explain({ error }: Failure, what: string): void {
-  if (error === "signed-out") say(["Your login has ended.", { label: "Sign in again", href: SIGN_IN }]);
-  else say([`${what} ${REASONS[error] ?? "The server had a problem. Try again."}`]);
+  if (error === "signed-out") {
+    say(["Your login has ended.", { label: "Sign in again", href: SIGN_IN }]);
+    endedAt = performance.now();
+  } else say([`${what} ${REASONS[error] ?? "The server had a problem. Try again."}`]);
 }
+
+// Somebody signed in again, for example in another tab. A question from before the message says nothing about that.
+whenGood((asked) => {
+  if (endedAt === null || asked < endedAt) return;
+  say(null);
+  if (document.visibilityState !== "hidden") live.wake();
+});
 
 /** Like `explain`, for something that the server may have done although no answer came. */
 function explainAction(failure: Failure, what: string, done: string): void {
@@ -194,7 +209,9 @@ async function show(message: Message | null = null): Promise<void> {
       showList(wanted === "home" ? "notes" : "deleted");
       return scrollTo(0, wanted === "home" ? listScroll : 0);
     }
-    if (!notes) await loadList();
+    // Another device may have deleted the first note of the list from before.
+    listed = "notes";
+    await loadList();
     if (mine !== turn) return;
     const waiting = outbox.unsent()[0];
     const first = waiting ? (waiting.id ?? waiting.key) : notes?.[0]?.id;
@@ -303,6 +320,8 @@ function drawList(): void {
 }
 
 let refreshing: ReturnType<typeof setTimeout> | undefined;
+/** Files that are on their way to the server. Each one is a change. */
+let uploading = 0;
 /** Loads the visible list again, once for many changes that come together. */
 function refreshList(): void {
   clearTimeout(refreshing);
@@ -310,7 +329,7 @@ function refreshList(): void {
     if (!listShown()) return;
     void loadList();
     if (listed === "notes") list.searchAgain();
-  }, 100);
+  }, uploading ? 1000 : 100);
 }
 
 let loads = 0;
@@ -427,7 +446,9 @@ async function upload(files: File[]): Promise<void> {
     draft.close();
     drafts.push(draft);
   }
+  uploading += drafts.length;
   const sent = (await Promise.all(drafts.map((draft) => draft.settle()))).filter(Boolean).length;
+  uploading -= drafts.length;
   const texts = [];
   if (sent) texts.push(`${count(sent)} uploaded.`);
   const kept = drafts.filter((draft) => draft.kept).length;

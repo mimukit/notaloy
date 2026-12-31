@@ -161,6 +161,17 @@ test("a new password ends every session and token, also when their rows are stil
   expect(await status("/api/me", { cookie: fresh, env: next })).toBe(200);
 });
 
+test("browsers that sign in at the same time do not end each other, also with a new password", async () => {
+  // Directly in the object, so that all of them wait for the slow hash together.
+  const together = (password: string, names: string[]) =>
+    runInDurableObject(notebook(), (object) => Promise.all(names.map((name) => object.signIn(password, "192.0.2.1", `hash of ${name}`, name))));
+  const signedIn = async () => (await sql<{ name: string }>("SELECT name FROM logins ORDER BY name")).map(({ name }) => name);
+  await together(PASSWORD, ["a", "b", "c"]);
+  expect(await signedIn()).toEqual(["a", "b", "c"]);
+  await together("another set of words", ["d", "e", "f"]);
+  expect(await signedIn()).toEqual(["d", "e", "f"]);
+});
+
 test("sign out ends this session only, and removes the cookie", async () => {
   const [one, two] = [await signIn(), await signIn()];
   const answer = await post("/api/sign-out", {}, { cookie: one });

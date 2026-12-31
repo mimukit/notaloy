@@ -17,6 +17,7 @@ const PROBLEMS: Record<Problem, [status: number, message: string]> = {
   changed: [409, "This note has a newer text, so nothing was done."],
   "save-id-used": [409, "This save ID belongs to another write, so nothing was saved. Send it again with a new ID."],
   "too-large": [413, "This note is larger than 1 MB, so it was not saved."],
+  "signed-out": [403, "Sign in first."],
   failed: [500, "Something went wrong. Send the same request again."],
 };
 
@@ -100,35 +101,36 @@ function route(method: string, path: string, needs: (keyof Body)[], run: Route["
   return { method, path: new RegExp(`^${pattern}$`), needs, run, who };
 }
 
-const signedOut = (answer: object) => Response.json(answer, { headers: { "Set-Cookie": END_COOKIE } });
+const signedOut = (answer: object) => ("error" in answer ? answer : Response.json(answer, { headers: { "Set-Cookie": END_COOKIE } }));
 
 const ROUTES = [
   route("GET", "/api/notes", [], ({ notebook }) => notebook.list()),
-  route("POST", "/api/notes", ["save", "text"], ({ notebook, body }) => notebook.create(body.save, body.text)),
+  route("POST", "/api/notes", ["save", "text"], ({ notebook, visitor, body }) => notebook.create(visitor, body.save, body.text)),
   route("GET", "/api/notes/:id", [], ({ notebook, id }) => notebook.read(id)),
-  route("PUT", "/api/notes/:id", ["save", "base", "text"], ({ notebook, id, body }) => notebook.save(id, body.save, body.base, body.text)),
-  route("POST", "/api/notes/:id/delete", ["save", "base"], ({ notebook, id, body }) => notebook.remove(id, body.save, body.base)),
-  route("POST", "/api/notes/:id/restore", ["save"], ({ notebook, id, body }) => notebook.restore(id, body.save)),
+  route("PUT", "/api/notes/:id", ["save", "base", "text"], ({ notebook, visitor, id, body }) => notebook.save(visitor, id, body.save, body.base, body.text)),
+  route("POST", "/api/notes/:id/delete", ["save", "base"], ({ notebook, visitor, id, body }) => notebook.remove(visitor, id, body.save, body.base)),
+  route("POST", "/api/notes/:id/restore", ["save"], ({ notebook, visitor, id, body }) => notebook.restore(visitor, id, body.save)),
   route("GET", "/api/notes/:id/versions", [], ({ notebook, id }) => notebook.versions(id)),
   route("GET", "/api/notes/:id/versions/:version", [], ({ notebook, id, version }) => notebook.version(id, version)),
-  route("POST", "/api/notes/:id/versions/:version/restore", ["save", "base"], ({ notebook, id, version, body }) =>
-    notebook.restoreVersion(id, version, body.save, body.base),
+  route("POST", "/api/notes/:id/versions/:version/restore", ["save", "base"], ({ notebook, visitor, id, version, body }) =>
+    notebook.restoreVersion(visitor, id, version, body.save, body.base),
   ),
   // Not in the address, because an address can reach a log.
-  route("POST", "/api/search", ["words"], ({ notebook, body }) => notebook.search(body.words)),
+  route("POST", "/api/search", ["words"], ({ notebook, visitor, body }) => notebook.search(visitor, body.words)),
   route("GET", "/api/deleted", [], ({ notebook }) => notebook.deleted()),
   route("GET", "/api/changes/:version", [], ({ notebook, version }) => notebook.changes(version)),
   route("GET", "/api/download", [], ({ notebook }) => notebook.download()),
-  route("POST", "/api/emergency-restore", ["to", "confirm"], ({ notebook, body: { to } }) => notebook.takeBack(isBookmark(to) ? to : Date.parse(to)), "person"),
+  route("POST", "/api/emergency-restore", ["to", "confirm"], ({ notebook, visitor, body: { to } }) => notebook.takeBack(visitor, isBookmark(to) ? to : Date.parse(to)), "person"),
 
   route("GET", "/api/logins", [], ({ notebook }) => notebook.logins(), "session"),
-  route("POST", "/api/logins", ["name"], async ({ notebook, body, env }) => {
+  route("POST", "/api/logins", ["name"], async ({ notebook, visitor, body, env }) => {
     const token = TOKEN_START + newKey();
-    return { id: await notebook.addToken(await hashOf(token, env.APP_PASSWORD!), body.name.trim()), token };
+    const made = await notebook.addToken(visitor, await hashOf(token, env.APP_PASSWORD!), body.name.trim());
+    return "error" in made ? made : { ...made, token };
   }, "session"),
-  route("POST", "/api/logins/:id/end", [], ({ notebook, id }) => notebook.endLogin(id), "session"),
-  route("POST", "/api/logins/end", [], async ({ notebook }) => signedOut(await notebook.endSessions()), "session"),
-  route("POST", "/api/sign-out", [], async ({ notebook, visitor }) => signedOut(await notebook.endLogin(visitor.session!)), "session"),
+  route("POST", "/api/logins/:id/end", [], ({ notebook, visitor, id }) => notebook.endLogin(visitor, id), "session"),
+  route("POST", "/api/logins/end", [], async ({ notebook, visitor }) => signedOut(await notebook.endSessions(visitor)), "session"),
+  route("POST", "/api/sign-out", [], async ({ notebook, visitor }) => signedOut(await notebook.endLogin(visitor, visitor.session!)), "session"),
 ];
 
 const ZIP = { "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="notaloy-notes.zip"' };

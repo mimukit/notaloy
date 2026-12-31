@@ -6,12 +6,12 @@ import type { Written } from "../src/shared/api";
 import { fileNames, slug } from "../src/worker/names";
 import { parts } from "../src/worker/zip";
 import { DEVICE } from "./access";
-import { ask } from "./ask";
+import { ask, WHO } from "./ask";
 
 const notebook = () => env.NOTEBOOK.getByName("notebook");
 let count = 0;
 const newId = () => `save-${String(++count).padStart(12, "0")}`;
-const create = async (text: string) => (await notebook().create(newId(), text)) as Written;
+const create = async (text: string) => (await notebook().create(WHO, newId(), text)) as Written;
 
 beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2035, 0, 5, 9, 7) }));
 afterEach(async () => {
@@ -40,7 +40,7 @@ test("the zip holds the same bytes that were saved, with the right names", async
   for (const text of Object.values(texts)) await create(text);
   vi.setSystemTime(Date.now() - 1000);
   const gone = await create("# One two");
-  await notebook().remove(gone.id, newId(), gone.version);
+  await notebook().remove(WHO, gone.id, newId(), gone.version);
   const files = unzipSync(await download());
   expect(Object.keys(files).sort()).toEqual(Object.keys(texts).sort());
   for (const [name, text] of Object.entries(texts)) expect([name, Buffer.from(files[name]!).equals(Buffer.from(text))]).toEqual([name, true]);
@@ -51,7 +51,7 @@ test("a note that is deleted during the download is left out", async () => {
   const gone = await create("# Gone");
   const zip = await runInDurableObject(notebook(), async (object) => {
     const stream = object.download();
-    await object.remove(gone.id, newId(), gone.version);
+    await object.remove(WHO, gone.id, newId(), gone.version);
     return new Response(stream).arrayBuffer();
   });
   expect(Object.keys(unzipSync(new Uint8Array(zip)))).toEqual(["stays.md"]);
@@ -59,9 +59,9 @@ test("a note that is deleted during the download is left out", async () => {
 
 test("a conflict copy has its date in its name", async () => {
   const { id, version } = await create("# Plan");
-  await notebook().save(id, newId(), version, "# Plan\nnewer");
-  await notebook().save(id, newId(), version, "# Plan\nmine");
-  await notebook().save(id, newId(), version, "# Plan\nalso mine");
+  await notebook().save(WHO, id, newId(), version, "# Plan\nnewer");
+  await notebook().save(WHO, id, newId(), version, "# Plan\nmine");
+  await notebook().save(WHO, id, newId(), version, "# Plan\nalso mine");
   const files = unzipSync(await download());
   expect(Object.keys(files)).toEqual(["plan.md", "plan (conflict 2035-01-05 0907).md", "plan (conflict 2035-01-05 0907) 2.md"]);
 });

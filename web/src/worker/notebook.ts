@@ -26,6 +26,8 @@ const LIVE_LIMIT = 15 * MINUTE;
 /** The page sends only a short ping. */
 const MAX_MESSAGE = 1000;
 
+const SIGNED_OUT: Refusal = { error: "signed-out" };
+
 /** The answer to an emergency restore must leave before the object ends. */
 const LAST_WORDS = 1_000;
 
@@ -52,6 +54,10 @@ const isCurrent = (note: Current, base: number) => base >= note.textVersion && b
 /**
  * Holds all notes of a deployment. There is only one. The Worker has checked the login and the shape of every request
  * before. A refusal is a normal answer here, because the text of an error could reach a log.
+ *
+ * The body of a request can arrive long after its headers, and the login can end in between. So everything that comes with
+ * a body, and everything that changes something, takes the visitor and looks at the login once more in the moment of the
+ * action, with no `await` between the two.
  */
 export class Notebook extends DurableObject<Env> {
   readonly #markdown = new Markdown(wasm);
@@ -122,7 +128,8 @@ export class Notebook extends DurableObject<Env> {
     return { error: this.#rows("SELECT id FROM removed_notes WHERE id = ?", id).length ? "gone" : "not-found" };
   }
 
-  search(words: string): Found {
+  search(visitor: Visitor, words: string): Found | Refusal {
+    if (!this.#mayGoOn(visitor)) return SIGNED_OUT;
     return this.#index.find(words);
   }
 
@@ -149,12 +156,12 @@ export class Notebook extends DurableObject<Env> {
     );
   }
 
-  create(save: string, text: string): Promise<Written | Refusal> {
-    return this.#once(save, ["create", text], (now) => this.#insert(crypto.randomUUID(), text, now, null));
+  create(visitor: Visitor, save: string, text: string): Promise<Written | Refusal> {
+    return this.#once(visitor, save, ["create", text], (now) => this.#insert(crypto.randomUUID(), text, now, null));
   }
 
-  save(id: string, save: string, base: number, text: string): Promise<Written | Refusal> {
-    return this.#once(save, ["save", id, base, text], (now) => {
+  save(visitor: Visitor, id: string, save: string, base: number, text: string): Promise<Written | Refusal> {
+    return this.#once(visitor, save, ["save", id, base, text], (now) => {
       const note = this.#current(id);
       if (!note) {
         // An edit wins over a delete, also when the note is gone for good. An ID that never existed is refused.
@@ -171,8 +178,8 @@ export class Notebook extends DurableObject<Env> {
     });
   }
 
-  restoreVersion(id: string, version: number, save: string, base: number): Promise<Written | Refusal> {
-    return this.#once(save, ["restore version", id, version, base], (now) => {
+  restoreVersion(visitor: Visitor, id: string, version: number, save: string, base: number): Promise<Written | Refusal> {
+    return this.#once(visitor, save, ["restore version", id, version, base], (now) => {
       const note = this.#current(id);
       const old = this.version(id, version);
       if (!note || "error" in old) return { error: "not-found" };
@@ -182,8 +189,8 @@ export class Notebook extends DurableObject<Env> {
     });
   }
 
-  remove(id: string, save: string, base: number): Promise<Written | Refusal> {
-    return this.#once(save, ["delete", id, base], (now) => {
+  remove(visitor: Visitor, id: string, save: string, base: number): Promise<Written | Refusal> {
+    return this.#once(visitor, save, ["delete", id, base], (now) => {
       const note = this.#current(id);
       if (!note) return { error: "not-found" };
       if (note.deletedAt !== null) return { outcome: "deleted", id, version: note.version };
@@ -196,8 +203,8 @@ export class Notebook extends DurableObject<Env> {
     });
   }
 
-  restore(id: string, save: string): Promise<Written | Refusal> {
-    return this.#once(save, ["restore", id], (now) => {
+  restore(visitor: Visitor, id: string, save: string): Promise<Written | Refusal> {
+    return this.#once(visitor, save, ["restore", id], (now) => {
       const note = this.#current(id);
       if (!note) return { error: "not-found" };
       const { version } = this.#write(note, note.text, now);
@@ -230,6 +237,10 @@ export class Notebook extends DurableObject<Env> {
     return this.#logins.find(hash, kind, Date.now());
   }
 
+  #mayGoOn(visitor: Visitor): boolean {
+    return this.#logins.holds(visitor, Date.now());
+  }
+
   /** Signs a browser in, unless `password` is null because it was wrong. When it is not 0, the answer is how long the sender must wait. */
   async signIn(password: string | null, sender: string, hash: string, name: string): Promise<number> {
     const now = Date.now();
@@ -243,17 +254,20 @@ export class Notebook extends DurableObject<Env> {
     return { logins: this.#logins.list(Date.now()) };
   }
 
-  addToken(hash: string, name: string): string {
-    return this.#logins.addToken(hash, name, Date.now());
+  addToken(visitor: Visitor, hash: string, name: string): { id: string } | Refusal {
+    if (!this.#mayGoOn(visitor)) return SIGNED_OUT;
+    return { id: this.#logins.addToken(hash, name, Date.now()) };
   }
 
   /** Ends one session or one token. It is fine when it is gone already. */
-  endLogin(id: string): { ended: number } {
+  endLogin(visitor: Visitor, id: string): { ended: number } | Refusal {
+    if (!this.#mayGoOn(visitor)) return SIGNED_OUT;
     return this.#hangUp(this.#logins.end("SELECT ?", id));
   }
 
   /** Signs every browser out. The tokens stay. */
-  endSessions(): { ended: number } {
+  endSessions(visitor: Visitor): { ended: number } | Refusal {
+    if (!this.#mayGoOn(visitor)) return SIGNED_OUT;
     return this.#hangUp(this.#logins.end("SELECT id FROM logins WHERE kind = 'person'"));
   }
 
@@ -267,12 +281,13 @@ export class Notebook extends DurableObject<Env> {
    * Cloudflare's emergency restore: the whole database goes back to a time or to a bookmark. The answer has the bookmark
    * that undoes it. The object ends a moment later, and it starts again with the old data.
    */
-  async takeBack(to: number | string): Promise<{ undo: string } | Refusal> {
+  async takeBack(visitor: Visitor, to: number | string): Promise<{ undo: string } | Refusal> {
     const now = Date.now();
     if (typeof to === "number" && (to > now || to <= now - MONTH)) return { error: "too-old" };
     let undo: string;
     try {
       const bookmark = typeof to === "number" ? await this.recovery.getBookmarkForTime(to) : to;
+      if (!this.#mayGoOn(visitor)) return SIGNED_OUT;
       undo = await this.recovery.onNextSessionRestoreBookmark(bookmark);
     } catch {
       return { error: "no-recovery" };
@@ -357,11 +372,12 @@ export class Notebook extends DurableObject<Env> {
   }
 
   /** Runs a write in one transaction and remembers its answer. The same write again only gets that answer. */
-  async #once(save: string, asked: (string | number)[], work: (now: number) => Written | Refusal): Promise<Written | Refusal> {
-    // The sender tries again, and then the old data is back.
-    if (this.#ending) return { error: "failed" };
+  async #once(visitor: Visitor, save: string, asked: (string | number)[], work: (now: number) => Written | Refusal): Promise<Written | Refusal> {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(asked)));
     const hash = btoa(String.fromCharCode(...new Uint8Array(digest)));
+    // The sender tries again, and then the old data is back.
+    if (this.#ending) return { error: "failed" };
+    if (!this.#mayGoOn(visitor)) return SIGNED_OUT;
     const now = Date.now();
     const before = this.#last;
     const result = this.#transaction((): Written | Refusal => {

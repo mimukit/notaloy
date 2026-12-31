@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Written } from "../src/shared/api";
 import { DEVICE, PERSON } from "./access";
-import { ask, HOME } from "./ask";
+import { ask, HOME, WHO } from "./ask";
 import { post, signIn } from "./password";
 
 afterEach(() => reset());
@@ -38,7 +38,7 @@ test("a person goes back to a time, and gets the bookmark that undoes it before 
   expect([answer.status, await answer.json()]).toEqual([200, { undo: UNDO }]);
   expect(calls).toEqual([["time", Date.parse(to)], ["restore", BOOKMARK]]);
   // The restore would take this text back, so the server does not say that it is saved.
-  expect(await notebook().create("save-000000000001", "too late")).toEqual({ error: "failed" });
+  expect(await notebook().create(WHO, "save-000000000001", "too late")).toEqual({ error: "failed" });
   for (let tries = 0; calls.length < 3 && tries < 300; tries++) await scheduler.wait(10);
   expect(calls.at(-1)).toBe("restart");
 });
@@ -75,11 +75,11 @@ test("without the exact words and a clear time in the last 30 days nothing happe
 });
 
 test("where the recovery does not work, the answer says so and the notes stay", async () => {
-  const { id } = (await notebook().create("save-000000000001", "kept")) as Written;
+  const { id } = (await notebook().create(WHO, "save-000000000001", "kept")) as Written;
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const answer = await start({ to: ago(DAY), confirm });
   expect([answer.status, await answer.json()]).toEqual([501, { error: "no-recovery", message: expect.stringContaining("Nothing was changed.") }]);
   expect(await notebook().read(id)).toMatchObject({ text: "kept" });
-  expect(await notebook().create("save-000000000002", "more")).toMatchObject({ outcome: "saved" });
+  expect(await notebook().create(WHO, "save-000000000002", "more")).toMatchObject({ outcome: "saved" });
   expect(log).not.toHaveBeenCalled();
 });

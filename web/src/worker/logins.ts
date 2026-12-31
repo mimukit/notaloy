@@ -49,12 +49,17 @@ export class Logins {
     if (!row || (row.until !== null && row.until <= now)) return null;
     if (now - row.usedAt >= HOUR) this.#rows("UPDATE logins SET used_at = ? WHERE hash = ?", now, hash);
     const { id, name } = row;
-    return { kind, name, until: row.until ?? Infinity, ...(kind === "person" && { session: id }) };
+    return { kind, name, until: row.until ?? Infinity, hash, ...(kind === "person" && { session: id }) };
   }
 
   /** Whether a session is still there. For a WebSocket, which opens a moment after the login check. */
   has(id: string): boolean {
     return this.#rows("SELECT id FROM logins WHERE id = ?", id).length > 0;
+  }
+
+  /** Whether a login that passed the check a moment ago is still good. It reads one row, and none with Cloudflare Access. */
+  holds({ hash, until }: Visitor, now: number): boolean {
+    return until > now && (hash === undefined || this.#rows("SELECT id FROM logins WHERE hash = ?", hash).length > 0);
   }
 
   /**
@@ -81,9 +86,12 @@ export class Logins {
   /** Adds a browser. When the password is a new one, everything that the old one opened goes away. Gives the IDs that ended. */
   async signIn(password: string, hash: string, name: string, now: number): Promise<string[]> {
     const { kv } = this.#storage;
-    const known = kv.get<{ salt: Uint8Array<ArrayBuffer>; mark: string }>("password");
+    const read = () => kv.get<{ salt: Uint8Array<ArrayBuffer>; mark: string }>("password");
+    const known = read();
     const salt = known?.salt ?? crypto.getRandomValues(new Uint8Array(16));
     const mark = await markOf(password, salt);
+    // Another browser was first with a new password. Without a new start, this one would end its session.
+    if (read()?.mark !== known?.mark) return this.signIn(password, hash, name, now);
     const ended = known?.mark === mark ? [] : this.end("SELECT id FROM logins");
     if (known?.mark !== mark) kv.put("password", { salt, mark });
     this.#add(hash, "person", name, now, now + MONTH);

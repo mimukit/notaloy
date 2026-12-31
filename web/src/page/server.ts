@@ -40,6 +40,7 @@ export async function readAnswer<T>(response: Response, fits: (body: Fields) => 
 }
 
 async function ask<T>(method: "GET" | "POST" | "PUT", path: string, fits: (body: Fields) => boolean, body?: object, hurry = false): Promise<Answer<T>> {
+  const asked = performance.now();
   const text = body && JSON.stringify(body);
   const init: RequestInit = {
     method,
@@ -51,11 +52,17 @@ async function ask<T>(method: "GET" | "POST" | "PUT", path: string, fits: (body:
     signal: AbortSignal.timeout(TIME_LIMIT),
   };
   try {
-    return await readAnswer<T>(await fetch(`/api/${path}`, init), fits);
+    const answer = await readAnswer<T>(await fetch(`/api/${path}`, init), fits);
+    if (!("error" in (answer as object))) onGood(asked);
+    return answer;
   } catch {
     return { error: "offline" };
   }
 }
+
+let onGood: (asked: number) => void = () => {};
+/** Runs after each good answer, with the time of its question. The login worked then. */
+export const whenGood = (run: typeof onGood): void => void (onGood = run);
 
 /** Nobody knows whether the server did it. */
 export const unclear = ({ error }: Failure) => error === "offline" || error === "failed";
